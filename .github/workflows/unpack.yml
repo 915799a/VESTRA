@@ -1,0 +1,23 @@
+name: unpack-vestra-zip
+on:
+  push:
+    paths:
+      - 'vestra-upload.zip'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack
+        run: |
+          test -f vestra-upload.zip || { echo "zip 없음"; exit 0; }
+          unzip -oq vestra-upload.zip
+          rm vestra-upload.zip
+          git config user.name "vestra-bot"
+          git config user.email "vestra-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: VESTRA 업로드 압축 해제" || echo "변경 없음"
+          git push
