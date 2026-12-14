@@ -1,0 +1,22 @@
+// VESTRA UNIVERSE - Prisma 스키마 (PHASE 0)
+// 이후 PHASE에서 모델을 추가하며, 변경은 항상 마이그레이션으로 관리합니다.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// 운영 설정값 (수수료, 시간 배속 등 미확정 수치를 하드코딩하지 않고 보관)
+model SystemSetting {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique @map("setting_key")
+  value     Json     @map("setting_value")
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}

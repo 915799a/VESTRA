@@ -1,0 +1,14 @@
+:root {
+  --navy: #11165D;
+  --blue: #263D9B;
+  --bg: #F0F1F5;
+  --white: #FFFFFF;
+  --text: #202A37;
+  --muted: #8790A0;
+  --up: #E34B4B;
+  --down: #2878D0;
+  --warning: #E5A23C;
+  --success: #278A63;
+  --radius: 16px;
+  --shadow: 0 2px 10px rgba(17, 22, 93, 0.08);
+}

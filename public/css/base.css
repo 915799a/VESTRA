@@ -1,0 +1,23 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, "Noto Sans KR", "Apple SD Gothic Neo", Roboto, sans-serif;
+  line-height: 1.5;
+}
+header.brand { background: var(--navy); color: var(--white); padding: 20px 16px; padding-top: calc(20px + env(safe-area-inset-top, 0px)); }
+header.brand h1 { margin: 0; font-size: 20px; letter-spacing: 1px; }
+header.brand p { margin: 4px 0 0; font-size: 13px; opacity: 0.75; }
+main { padding: 16px; max-width: 640px; margin: 0 auto; }
+.card { background: var(--white); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 12px; font-size: 16px; }
+.row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--bg); font-size: 14px; }
+.row:first-of-type { border-top: 0; }
+.row span:first-child { color: var(--muted); }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--white); background: var(--muted); }
+.badge.ok { background: var(--success); }
+.badge.warn { background: var(--warning); }
+.badge.bad { background: var(--up); }
+button { min-height: 48px; width: 100%; border: 0; border-radius: 12px; background: var(--blue); color: var(--white); font-size: 16px; font-weight: 600; }
+button:active { opacity: 0.85; }

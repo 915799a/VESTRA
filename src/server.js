@@ -1,0 +1,39 @@
+'use strict';
+
+const { loadEnv } = require('./config/env');
+const { createLogger } = require('./utils/logger');
+
+let config;
+try {
+  config = loadEnv();
+} catch (err) {
+  process.stderr.write(`${err.message}\n`);
+  process.exit(1);
+}
+
+const logger = createLogger(config.logLevel);
+const { createApp } = require('./app');
+const { disconnectDatabase } = require('./db/prisma');
+
+const app = createApp({ config, logger });
+const server = app.listen(config.port, config.host, () => {
+  logger.info('server_started', { port: config.port, host: config.host, env: config.nodeEnv, database: config.databaseUrl ? 'configured' : 'not_configured' });
+});
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info('shutdown_start', { signal });
+  const force = setTimeout(() => process.exit(1), 10000);
+  force.unref();
+  server.close(async () => {
+    try { await disconnectDatabase(); } catch (e) { logger.error('db_disconnect_failed', { message: e.message }); }
+    logger.info('shutdown_complete');
+    process.exit(0);
+  });
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', (reason) => logger.error('unhandled_rejection', { message: String(reason) }));
+process.on('uncaughtException', (err) => { logger.error('uncaught_exception', { message: err.message, stack: err.stack }); shutdown('uncaughtException'); });
