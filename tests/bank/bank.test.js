@@ -13,36 +13,38 @@ async function twoUsers(opts) {
 }
 const bal = async (bank, u) => (await bank.getAccounts(u))[0].availableBalance;
 
-test('입금/출금: 잔액과 원장이 맞는다', async () => {
-  const { bank, a, store, tick } = await twoUsers();
-  const d = await bank.deposit(a, { amount: '500.25' });
-  assert.equal(d.balanceAfter, '1000500.25');
-  tick();
-  const w = await bank.withdraw(a, { amount: '100' });
-  assert.equal(w.balanceAfter, '1000400.25');
-  assert.equal(await bal(bank, a), '1000400.25');
+test('입금/출금 기능은 제공하지 않는다 (돈이 새로 생기지 않음)', async () => {
+  const { bank } = await twoUsers();
+  assert.equal(bank.deposit, undefined);
+  assert.equal(bank.withdraw, undefined);
+  const { createBankController } = require('../../src/controllers/bankController');
+  const c = createBankController({ bank });
+  assert.equal(c.deposit, undefined);
+  assert.equal(c.withdraw, undefined);
+  assert.deepEqual(await bank.policy(), { currency: 'VL', transferFeeRate: '0' });
+});
+
+test('통화량 보존: 가입 지급금 외에는 돈이 늘지 않고, 수수료는 수수료 계정으로 간다', async () => {
+  const { bank, a, b, aAcc, bAcc, store } = await twoUsers({ settings: { 'bank.transferFeeRate': '0.01' } });
+  await bank.transfer(a, { toAccountNumber: bAcc, amount: '1000' });
+  await bank.transfer(b, { toAccountNumber: aAcc, amount: '333.33' });
+  await bank.transfer(a, { toUsername: 'bob', amount: '0.01' });
+  const total = BigInt((await bal(bank, a)).replace('.', '')) + BigInt((await bal(bank, b)).replace('.', ''));
+  const st = store._state();
+  const feeAcc = st.ledgerAccounts.find((x) => x.accountType === 'FEE_REVENUE').id;
+  const fees = st.entries.filter((e) => e.ledgerAccountId === feeAcc).reduce((s, e) => s + e.creditCents, 0n);
+  assert.ok(fees > 0n);
+  assert.equal(total + fees, 2n * 100000000n); // 사용자 잔액 합 + 수수료 = 지급금 합계 (2명 × 1,000,000 VL)
+  const treasury = st.ledgerAccounts.find((x) => x.accountType === 'TREASURY').id;
+  const issued = st.entries.filter((e) => e.ledgerAccountId === treasury).reduce((s, e) => s + e.debitCents, 0n);
+  assert.equal(issued, 2n * 100000000n); // 발행은 가입 지급금뿐
   assert.equal((await store.verifyLedgerIntegrity()).ok, true);
-});
-
-test('출금: 잔액 초과 거절, 잔액 변화 없음', async () => {
-  const { bank, a } = await twoUsers();
-  await assert.rejects(() => bank.withdraw(a, { amount: '1000000.01' }), { code: 'INSUFFICIENT_FUNDS' });
-  assert.equal(await bal(bank, a), '1000000.00');
-  const ok = await bank.withdraw(a, { amount: '1000000.00' });
-  assert.equal(ok.balanceAfter, '0.00');
-});
-
-test('입금: 1회 한도 초과 거절', async () => {
-  const { bank, a } = await twoUsers();
-  await assert.rejects(() => bank.deposit(a, { amount: '1000000.01' }), { code: 'DEPOSIT_LIMIT_EXCEEDED' });
 });
 
 test('금액 검증: 0, 음수, 소수 3자리, 문자열', async () => {
   const { bank, a } = await twoUsers();
   for (const amount of ['0', '-5', '1.001', 'abc', undefined, null]) {
-    await assert.rejects(() => bank.withdraw(a, { amount }), { code: 'VALIDATION_ERROR' }, String(amount));
-    await assert.rejects(() => bank.deposit(a, { amount }), { code: 'VALIDATION_ERROR' });
-    await assert.rejects(() => bank.transfer(a, { amount, toUsername: 'bob' }), { code: 'VALIDATION_ERROR' });
+    await assert.rejects(() => bank.transfer(a, { amount, toUsername: 'bob' }), { code: 'VALIDATION_ERROR' }, String(amount));
   }
 });
 
@@ -82,11 +84,18 @@ test('송금: 잔액 초과/본인/없는 계좌/정지 계정/잘못된 번호 
   assert.equal(await bal(bank, a), '1000000.00');
 });
 
+test('전액 송금 가능, 잔액은 0이 되고 음수가 되지 않는다', async () => {
+  const { bank, a, bAcc } = await twoUsers();
+  const r = await bank.transfer(a, { toAccountNumber: bAcc, amount: '1000000.00' });
+  assert.equal(r.balanceAfter, '0.00');
+  await assert.rejects(() => bank.transfer(a, { toAccountNumber: bAcc, amount: '0.01' }), { code: 'INSUFFICIENT_FUNDS' });
+});
+
 test('사용자 간 계좌 분리: 남의 accountId로 접근 불가', async () => {
-  const { bank, a, b } = await twoUsers();
+  const { bank, a, b, bAcc } = await twoUsers();
   const bId = (await bank.getAccounts(b))[0].id;
   await assert.rejects(() => bank.getAccount(a, bId), { statusCode: 404 });
-  await assert.rejects(() => bank.withdraw(a, { accountId: bId, amount: '1' }), { statusCode: 404 });
+  await assert.rejects(() => bank.transfer(a, { accountId: bId, toAccountNumber: bAcc, amount: '1' }), { statusCode: 404 });
   await assert.rejects(() => bank.transactions(a, { accountId: bId }), { statusCode: 404 });
   assert.equal(await bal(bank, b), '1000000.00');
 });
@@ -102,8 +111,8 @@ test('중복 송금 방지: 같은 Idempotency-Key는 한 번만 처리', async 
   assert.equal(r2.balanceAfter, r1.balanceAfter);
   assert.equal(await bal(bank, a), '999900.00');
   assert.equal(await bal(bank, b), '1000100.00');
-  // 같은 키를 다른 종류의 요청에 쓰면 거절
-  await assert.rejects(() => bank.withdraw(a, { amount: '1' }, key), { code: 'IDEMPOTENCY_KEY_REUSED' });
+  // 같은 키로 다른 금액을 보내면 거절
+  await assert.rejects(() => bank.transfer(a, { toAccountNumber: bAcc, amount: '1' }, key), { code: 'IDEMPOTENCY_KEY_REUSED' });
   assert.equal((await store.verifyLedgerIntegrity()).ok, true);
 });
 
@@ -145,8 +154,6 @@ test('서로 동시에 송금해도 교착/불일치 없음', async () => {
 
 test('거래 중 오류 시 전체 롤백 (한쪽만 반영되지 않음)', async () => {
   const { bank, a, b, bAcc, store } = await twoUsers();
-  const orig = store.createTransfer;
-  // 송금 기록 단계에서 오류가 나도록 강제: 트랜잭션 뷰의 createTransfer를 실패시킨다.
   const origTx = store.transaction.bind(store);
   store.transaction = (fn) => origTx((view) => fn({ ...view, createTransfer: async () => { throw new Error('boom'); } }));
   await assert.rejects(() => bank.transfer(a, { toAccountNumber: bAcc, amount: '1000' }), /boom/);
@@ -155,22 +162,20 @@ test('거래 중 오류 시 전체 롤백 (한쪽만 반영되지 않음)', asyn
   assert.equal(await bal(bank, b), '1000000.00');
   assert.equal((await store.verifyLedgerIntegrity()).ok, true);
   assert.equal((await bank.transactions(a, {})).total, 1); // 가입 지급금만
-  void orig;
 });
 
 test('수수료: 설정값대로 부과되고 원장에 수수료 계정 대변으로 기록', async () => {
-  const { bank, a, b, bAcc, store } = await twoUsers({ settings: { 'bank.transferFeeRate': '0.01', 'bank.withdrawFeeRate': '0.005' } });
+  const { bank, a, b, bAcc, store } = await twoUsers({ settings: { 'bank.transferFeeRate': '0.01' } });
   const t = await bank.transfer(a, { toAccountNumber: bAcc, amount: '1000' });
   assert.equal(t.fee, '10.00');
+  assert.equal(t.total, '1010.00');
   assert.equal(t.balanceAfter, '998990.00');
   assert.equal(await bal(bank, b), '1001000.00');
-  const w = await bank.withdraw(a, { amount: '200' });
-  assert.equal(w.fee, '1.00');
-  assert.equal(w.balanceAfter, '998789.00');
   assert.equal((await store.verifyLedgerIntegrity()).ok, true);
   const h = (await bank.transactions(a, { type: 'TRANSFER' })).items[0];
   assert.equal(h.fee, '10.00');
   assert.equal(h.delta, '-1010.00');
+  assert.equal((await bank.transactions(b, {})).items[0].fee, '0.00'); // 받는 사람은 수수료 없음
 });
 
 test('수수료 때문에 잔액이 모자라면 거절', async () => {
@@ -179,7 +184,7 @@ test('수수료 때문에 잔액이 모자라면 거절', async () => {
 });
 
 test('송금 조회(lookup): 마스킹된 정보만 반환', async () => {
-  const { bank, a, bAcc, aAcc } = await twoUsers();
+  const { bank, a, bAcc } = await twoUsers();
   const r = await bank.lookup(a, bAcc);
   assert.equal(r.username, 'Bob');
   assert.equal(r.accountNumberMasked, `${bAcc.slice(0, 4)}-****-${bAcc.slice(8)}`);
@@ -187,48 +192,47 @@ test('송금 조회(lookup): 마스킹된 정보만 반환', async () => {
   assert.equal((await bank.lookup(a, 'alice')).isSelf, true);
   assert.equal((await bank.lookup(a, 'BOB')).username, 'Bob');
   await assert.rejects(() => bank.lookup(a, 'ghost'), { statusCode: 404 });
-  void aAcc;
 });
 
 test('거래 내역: 페이지네이션, 유형/기간 필터, 최신순', async () => {
   const { bank, a, bAcc, tick } = await twoUsers();
-  for (let i = 1; i <= 5; i += 1) { await bank.deposit(a, { amount: String(i) }); tick(); }
-  await bank.transfer(a, { toAccountNumber: bAcc, amount: '1' });
+  for (let i = 1; i <= 6; i += 1) { await bank.transfer(a, { toAccountNumber: bAcc, amount: String(i) }); tick(); }
   const p1 = await bank.transactions(a, { pageSize: '4', page: '1' });
-  assert.equal(p1.total, 7);
+  assert.equal(p1.total, 7); // 가입 지급금 1 + 송금 6
   assert.equal(p1.totalPages, 2);
-  assert.equal(p1.items[0].type, 'TRANSFER');
+  assert.equal(p1.items[0].amount, '6.00');
   const p2 = await bank.transactions(a, { pageSize: '4', page: '2' });
   assert.equal(p2.items.length, 3);
-  assert.equal((await bank.transactions(a, { type: 'deposit' })).total, 5);
+  assert.equal(p2.items[2].type, 'GRANT');
+  assert.equal((await bank.transactions(a, { type: 'transfer' })).total, 6);
+  assert.equal((await bank.transactions(a, { type: 'GRANT' })).total, 1);
   await assert.rejects(() => bank.transactions(a, { type: 'NOPE' }), { code: 'VALIDATION_ERROR' });
   await assert.rejects(() => bank.transactions(a, { from: 'not-a-date' }), { code: 'VALIDATION_ERROR' });
-  const future = await bank.transactions(a, { from: '2999-01-01' });
-  assert.equal(future.total, 0);
+  assert.equal((await bank.transactions(a, { from: '2999-01-01' })).total, 0);
 });
 
 test('거래 명세서: 기초/기말 잔액과 합계', async () => {
-  const { bank, a, bAcc, clock, tick } = await twoUsers({ settings: { 'bank.withdrawFeeRate': '0.01' } });
+  const { bank, a, b, aAcc, bAcc, clock, tick } = await twoUsers({ settings: { 'bank.transferFeeRate': '0.01' } });
   const start = new Date(clock.t + 500);
   tick(1000);
-  await bank.deposit(a, { amount: '100' }); tick();
-  await bank.withdraw(a, { amount: '50' }); tick();
-  await bank.transfer(a, { toAccountNumber: bAcc, amount: '25' });
+  await bank.transfer(b, { toAccountNumber: aAcc, amount: '200' }); tick(); // Alice 입금 +200
+  await bank.transfer(a, { toAccountNumber: bAcc, amount: '100' }); tick(); // 수수료 1.00
+  await bank.transfer(a, { toAccountNumber: bAcc, amount: '50' }); // 수수료 0.50
   const end = new Date(clock.t + 1000);
   const st = await bank.statement(a, { from: start.toISOString(), to: end.toISOString() });
   assert.equal(st.openingBalance, '1000000.00');
-  assert.equal(st.totalIn, '100.00');
-  assert.equal(st.totalOut, '75.50');
-  assert.equal(st.totalFees, '0.50');
-  assert.equal(st.closingBalance, '1000024.50');
+  assert.equal(st.totalIn, '200.00');
+  assert.equal(st.totalOut, '151.50');
+  assert.equal(st.totalFees, '1.50');
+  assert.equal(st.closingBalance, '1000048.50');
   assert.equal(st.items.length, 3);
-  assert.equal(st.items[0].type, 'DEPOSIT');
+  assert.equal(st.items[0].direction, 'IN');
   await assert.rejects(() => bank.statement(a, {}), { code: 'VALIDATION_ERROR' });
 });
 
 test('원장 검증기는 불일치를 실제로 잡아낸다', async () => {
-  const { bank, a, store } = await twoUsers();
-  await bank.deposit(a, { amount: '10' });
+  const { bank, a, bAcc, store } = await twoUsers();
+  await bank.transfer(a, { toAccountNumber: bAcc, amount: '10' });
   assert.equal((await store.verifyLedgerIntegrity()).ok, true);
   store._state().bankAccounts[0].availableCents += 1n; // 일부러 캐시 훼손
   const v = await store.verifyLedgerIntegrity();
@@ -237,10 +241,6 @@ test('원장 검증기는 불일치를 실제로 잡아낸다', async () => {
 });
 
 test('정책 조회: 기본값과 설정값 반영', async () => {
-  const d = await twoUsers();
-  assert.deepEqual(await d.bank.policy(), { currency: 'VL', depositMax: '1000000.00', withdrawFeeRate: '0', transferFeeRate: '0' });
-  const e = await twoUsers({ settings: { 'bank.transferFeeRate': '0.0125', 'bank.depositMax': '500' } });
-  const p = await e.bank.policy();
-  assert.equal(p.transferFeeRate, '0.0125');
-  assert.equal(p.depositMax, '500.00');
+  const e = await twoUsers({ settings: { 'bank.transferFeeRate': '0.0125' } });
+  assert.deepEqual(await e.bank.policy(), { currency: 'VL', transferFeeRate: '0.0125' });
 });

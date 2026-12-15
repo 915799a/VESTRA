@@ -16,7 +16,7 @@ export function txRow(it) {
 }
 
 export function transactionsPage(root, ctx) {
-  const FILTERS = [['', '전체'], ['DEPOSIT', '입금'], ['WITHDRAWAL', '출금'], ['TRANSFER', '송금'], ['GRANT', '지급']];
+  const FILTERS = [['', '전체'], ['TRANSFER', '송금'], ['GRANT', '지급']];
   let type = '';
   let page = 1;
   const list = el('ul', { class: 'txlist' });

@@ -39,7 +39,7 @@ function client(base) {
   };
 }
 
-test('HTTP 전체 흐름: 가입 → 내 정보 → 입금 → 송금 → 내역 → 로그아웃', { skip }, async () => {
+test('HTTP 전체 흐름: 가입 → 내 정보 → 송금 → 내역 → 로그아웃', { skip }, async () => {
   await withApp(async (base) => {
     const a = client(base);
     const b = client(base);
@@ -51,17 +51,18 @@ test('HTTP 전체 흐름: 가입 → 내 정보 → 입금 → 송금 → 내역
     assert.equal(r2.status, 201);
 
     assert.equal((await a('GET', '/api/v1/auth/me')).json.data.user.username, 'Alice');
-    assert.equal((await a('POST', '/api/v1/bank/deposit', { amount: '100' }, { 'idempotency-key': 'dep-key-0001' })).status, 201);
+    assert.equal((await a('POST', '/api/v1/bank/deposit', { amount: '100' })).status, 404); // 입금 기능 없음
+    assert.equal((await a('POST', '/api/v1/bank/withdraw', { amount: '100' })).status, 404); // 출금 기능 없음
     const look = await a('GET', '/api/v1/bank/lookup?q=bob');
     assert.equal(look.json.data.username, 'Bob');
     const tr = await a('POST', '/api/v1/bank/transfer', { toUsername: 'Bob', amount: '50.5', memo: 'hi' }, { 'idempotency-key': 'tr-key-00001' });
     assert.equal(tr.status, 201);
-    assert.equal(tr.json.data.balanceAfter, '1000049.50');
+    assert.equal(tr.json.data.balanceAfter, '999949.50');
     const hist = await b('GET', '/api/v1/bank/transactions?pageSize=5');
     assert.equal(hist.json.data.items[0].counterparty, 'Alice');
     assert.equal(hist.json.data.items[0].direction, 'IN');
     const accs = await a('GET', '/api/v1/bank/accounts');
-    assert.equal(accs.json.data.accounts[0].availableBalance, '1000049.50');
+    assert.equal(accs.json.data.accounts[0].availableBalance, '999949.50');
     assert.equal((await a('POST', '/api/v1/auth/logout', {})).status, 200);
     assert.equal((await a('GET', '/api/v1/auth/me')).status, 401);
   });

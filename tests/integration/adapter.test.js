@@ -49,6 +49,7 @@ test('가입 → 쿠키 설정(HttpOnly, SameSite=Lax) → 인증 필요한 API 
   assert.equal(c.o.secure, true);
   assert.ok(!JSON.stringify(reg.res.body).includes('password'));
   const cookie = `${COOKIE_NAME}=${c.v}`;
+  await call(route(ac.register, { auth: false }), fakeReq({ method: 'POST', body: { username: 'Bob', email: 'b@t.com', password: 'password123' } }));
 
   const me = await call(route(ac.me), fakeReq({ cookie }));
   assert.equal(me.res.body.data.user.username, 'Alice');
@@ -60,16 +61,19 @@ test('가입 → 쿠키 설정(HttpOnly, SameSite=Lax) → 인증 필요한 API 
   assert.equal(badTok.err.statusCode, 401);
   assert.deepEqual(badTok.res.cleared, [COOKIE_NAME]);
 
-  const dep = await call(route(bc.deposit), fakeReq({ method: 'POST', cookie, body: { amount: '10' }, headers: { 'idempotency-key': 'key-12345678' } }));
+  const send = (extra) => call(route(bc.transfer), fakeReq({ method: 'POST', cookie, body: { toUsername: 'Bob', amount: '10' }, ...extra }));
+  const dep = await send({ headers: { 'idempotency-key': 'key-12345678' } });
   assert.equal(dep.res.statusCode, 201);
-  assert.equal(dep.res.body.data.balanceAfter, '1000010.00');
-  const dep2 = await call(route(bc.deposit), fakeReq({ method: 'POST', cookie, body: { amount: '10' }, headers: { 'idempotency-key': 'key-12345678' } }));
+  assert.equal(dep.res.body.data.balanceAfter, '999990.00');
+  const dep2 = await send({ headers: { 'idempotency-key': 'key-12345678' } });
   assert.equal(dep2.res.body.data.replayed, true);
+  assert.equal(dep2.res.body.data.balanceAfter, '999990.00');
 
-  const bad = await call(route(bc.deposit), fakeReq({ method: 'POST', cookie, body: { amount: '10' }, headers: { 'idempotency-key': 'x' } }));
+  const bad = await send({ headers: { 'idempotency-key': 'x' } });
   assert.equal(bad.err.code, 'VALIDATION_ERROR');
+  assert.equal(bc.deposit, undefined);
 
-  const hist = await call(route(bc.transactions), fakeReq({ cookie, query: { type: ['DEPOSIT', 'x'], pageSize: '1' } }));
+  const hist = await call(route(bc.transactions), fakeReq({ cookie, query: { type: ['TRANSFER', 'x'], pageSize: '1' } }));
   assert.equal(hist.res.body.data.items.length, 1);
 
   const out = await call(route(ac.logout, { auth: false }), fakeReq({ method: 'POST', cookie }));

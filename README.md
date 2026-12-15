@@ -3,7 +3,7 @@
 완전히 가상으로 구성된 금융·경제·사회 시뮬레이션 플랫폼입니다.
 기준 문서: `VESTRA 통합 기획서 PRD v0.4`
 
-> 현재 단계: **PHASE 2 (가상 기업 55개·종목 데이터)** — 주문·체결(PHASE 3), 경제·뉴스 엔진은 아직 구현하지 않았습니다.
+> 현재 단계: **PHASE 2.5 (입출금 제거) — PHASE 2 (가상 기업 55개·종목 데이터)** 기반 — 주문·체결(PHASE 3), 경제·뉴스 엔진은 아직 구현하지 않았습니다.
 
 ## PHASE 0에 포함된 것
 
@@ -19,10 +19,11 @@
 
 - 회원가입/로그인/로그아웃/비밀번호 변경 (HTTP-only 쿠키 세션, 7일)
 - 가입 시 가상 은행 계좌(12자리) 자동 발급 + 가입 지급금(기본 1,000,000 VL)
-- 입금, 출금, 사용자 간 송금 (계좌번호 또는 닉네임), 거래 내역(필터·페이지), 거래 명세서
+- 사용자 간 송금 (계좌번호 또는 닉네임), 거래 내역(필터·페이지), 거래 명세서
+- **입금·출금 기능은 제공하지 않습니다** (PHASE 2.5에서 제거). 가상 화폐는 가입 지급금으로만 새로 발행되고, 이후에는 사용자 간 송금으로만 이동합니다 (기획서 4.3·4.4와 다른 의도적 변경)
 - 복식부기 거래 원장: 모든 거래는 차변=대변으로 기록, 계좌 잔액은 원장과 항상 일치해야 함
 - 중복 요청 방지(Idempotency-Key), 행 잠금과 DB 트랜잭션으로 동시 송금·이중 출금 방지
-- 모바일 우선 화면: 로그인, 회원가입, 홈, 은행(입금/출금/송금 + 확인창), 거래내역, 시스템 상태
+- 모바일 우선 화면: 로그인, 회원가입, 홈, 은행(송금 + 확인창), 거래내역, 시스템 상태
 
 ## PHASE 2에 포함된 것
 
@@ -47,7 +48,7 @@
 |---|---|
 | 인증 | `POST /auth/register`, `/auth/login`, `/auth/logout`, `/auth/change-password`, `GET /auth/me` |
 | 은행 | `GET /bank/accounts`, `/bank/accounts/:id`, `/bank/policy`, `/bank/lookup?q=`, `/bank/transactions`, `/bank/statement?from=&to=` |
-| 은행(쓰기) | `POST /bank/deposit`, `/bank/withdraw`, `/bank/transfer` (헤더 `Idempotency-Key` 권장) |
+| 은행(쓰기) | `POST /bank/transfer` (헤더 `Idempotency-Key` 권장) |
 | 상태 | `GET /health` |
 
 ### 운영 설정 (`system_settings` 테이블, 없으면 기본값)
@@ -55,9 +56,7 @@
 | 키 | 기본값 | 설명 |
 |---|---|---|
 | `bank.signupGrant` | 1000000.00 | 가입 지급금 (기획서 추천값) |
-| `bank.depositMax` | 1000000.00 | 1회 입금 한도 (임시값) |
-| `bank.withdrawFeeRate` | 0 | 출금 수수료율 (기획서 미확정) |
-| `bank.transferFeeRate` | 0 | 송금 수수료율 (기획서 미확정) |
+| `bank.transferFeeRate` | 0 | 송금 수수료율 (기획서 미확정, 수수료는 FEE_REVENUE 시스템 계정으로 이동) |
 
 ### 원장 검증
 

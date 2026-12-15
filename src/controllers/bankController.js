@@ -4,8 +4,6 @@ function createBankController({ bank }) {
   return {
     accounts: async ({ user }) => ({ body: { accounts: await bank.getAccounts(user) } }),
     account: async ({ user, params }) => ({ body: { account: await bank.getAccount(user, params.id) } }),
-    deposit: async ({ user, body, idempotencyKey }) => ({ status: 201, body: await bank.deposit(user, body, idempotencyKey) }),
-    withdraw: async ({ user, body, idempotencyKey }) => ({ status: 201, body: await bank.withdraw(user, body, idempotencyKey) }),
     transfer: async ({ user, body, idempotencyKey }) => ({ status: 201, body: await bank.transfer(user, body, idempotencyKey) }),
     policy: async () => ({ body: await bank.policy() }),
     lookup: async ({ user, query }) => ({ body: await bank.lookup(user, typeof query.q === 'string' ? query.q : '') }),

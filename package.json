@@ -1,6 +1,6 @@
 {
   "name": "vestra-universe",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "VESTRA UNIVERSE - 가상 금융·경제·사회 시뮬레이션 플랫폼",
   "private": true,
   "main": "src/server.js",

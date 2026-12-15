@@ -7,7 +7,6 @@ const {
 const { parseAmount, formatCents, feeOf } = require('../utils/money');
 const { sanitizeMemo, validateIdempotencyKey, str } = require('../utils/validate');
 const { resolveBankSettings, KEYS } = require('./bankSettings');
-const { creditFromTreasury } = require('./ledgerOps');
 const {
   isAccountNumber, normalizeAccountNumber, formatAccountNumber, maskAccountNumber,
 } = require('./accountNumber');
@@ -57,30 +56,32 @@ function createBankService({ store }) {
   });
 
   /** 같은 Idempotency-Key로 다시 온 요청은 이전 결과를 그대로 돌려준다. */
-  function replay(existing, type) {
-    if (existing.type !== type) throw conflict('IDEMPOTENCY_KEY_REUSED', '이미 다른 종류의 요청에 사용된 요청 키입니다.');
+  function replay(existing, type, amountCents) {
+    if (existing.type !== type || (amountCents !== undefined && existing.amountCents !== amountCents)) {
+      throw conflict('IDEMPOTENCY_KEY_REUSED', '이미 다른 내용의 요청에 사용된 요청 키입니다.');
+    }
     return receipt(existing, existing.balanceAfterCents, { replayed: true });
   }
 
-  async function runOp({ user, account, type, rawKey, work }) {
+  async function runOp({ user, account, type, rawKey, amount, work }) {
     const key = rawKey ? `${user.id}:${rawKey}` : null;
     if (key) {
       const ex = await store.findLedgerTransactionByIdempotencyKey(key, account.ledgerAccountId);
-      if (ex) return replay(ex, type);
+      if (ex) return replay(ex, type, amount);
     }
     try {
       return await store.transaction(async (tx) => {
         const locked = await work.lock(tx);
         if (key) {
           const ex = await tx.findLedgerTransactionByIdempotencyKey(key, account.ledgerAccountId);
-          if (ex) return replay(ex, type);
+          if (ex) return replay(ex, type, amount);
         }
         return work.run(tx, locked, key);
       });
     } catch (e) {
       if (e instanceof StoreConflictError && e.field === 'idempotency_key' && key) {
         const ex = await store.findLedgerTransactionByIdempotencyKey(key, account.ledgerAccountId);
-        if (ex) return replay(ex, type);
+        if (ex) return replay(ex, type, amount);
       }
       if (e instanceof StoreNegativeBalanceError) throw unprocessable('INSUFFICIENT_FUNDS', '잔액이 부족합니다.');
       throw e;
@@ -93,66 +94,6 @@ function createBankService({ store }) {
 
   async function getAccount(user, id) {
     return accountView(await ownAccount(user, id));
-  }
-
-  async function deposit(user, body, rawKey) {
-    const amount = parseAmount(body.amount);
-    if (amount === null) throw validation('입금 금액이 올바르지 않습니다. (0보다 큰 금액, 소수점 둘째 자리까지)');
-    const memo = sanitizeMemo(body.memo);
-    const key = validateIdempotencyKey(rawKey);
-    const account = await ownAccount(user, body.accountId);
-    return runOp({
-      user, account, type: 'DEPOSIT', rawKey: key,
-      work: {
-        lock: async (tx) => (await tx.lockBankAccounts([account.id])).get(account.id),
-        run: async (tx, locked, idemKey) => {
-          assertActive(locked);
-          const settings = resolveBankSettings(await tx.getSettings(KEYS));
-          if (amount > settings.depositMaxCents) {
-            throw unprocessable('DEPOSIT_LIMIT_EXCEEDED', `1회 입금 한도(${formatCents(settings.depositMaxCents)} VL)를 초과했습니다.`);
-          }
-          const r = await creditFromTreasury(tx, {
-            account: locked, amountCents: amount, type: 'DEPOSIT', description: '입금', idempotencyKey: idemKey, memo,
-          });
-          return receipt({ ...r.ltx, type: 'DEPOSIT', amountCents: amount, feeCents: 0n }, r.balanceAfterCents);
-        },
-      },
-    });
-  }
-
-  async function withdraw(user, body, rawKey) {
-    const amount = parseAmount(body.amount);
-    if (amount === null) throw validation('출금 금액이 올바르지 않습니다. (0보다 큰 금액, 소수점 둘째 자리까지)');
-    const memo = sanitizeMemo(body.memo);
-    const key = validateIdempotencyKey(rawKey);
-    const account = await ownAccount(user, body.accountId);
-    return runOp({
-      user, account, type: 'WITHDRAWAL', rawKey: key,
-      work: {
-        lock: async (tx) => (await tx.lockBankAccounts([account.id])).get(account.id),
-        run: async (tx, locked, idemKey) => {
-          assertActive(locked);
-          const settings = resolveBankSettings(await tx.getSettings(KEYS));
-          const fee = feeOf(amount, settings.withdrawFeeRate);
-          const total = amount + fee;
-          if (locked.availableCents < total) throw unprocessable('INSUFFICIENT_FUNDS', '사용 가능 잔액이 부족합니다.');
-          const treasury = await tx.getSystemLedgerAccount('TREASURY');
-          const feeAcc = await tx.getSystemLedgerAccount('FEE_REVENUE');
-          const bal = await tx.addBalance(locked.id, -total);
-          const totalAfter = bal.availableCents + bal.reservedCents;
-          const ltx = await tx.createLedgerTransaction({
-            type: 'WITHDRAWAL', idempotencyKey: idemKey, description: '출금', amountCents: amount, feeCents: fee, memo,
-          });
-          const entries = [
-            { ledgerAccountId: locked.ledgerAccountId, debitCents: total, creditCents: 0n, balanceAfterCents: totalAfter },
-            { ledgerAccountId: treasury.id, debitCents: 0n, creditCents: amount, balanceAfterCents: null },
-          ];
-          if (fee > 0n) entries.push({ ledgerAccountId: feeAcc.id, debitCents: 0n, creditCents: fee, balanceAfterCents: null });
-          await tx.addLedgerEntries(ltx.id, entries);
-          return receipt({ ...ltx, type: 'WITHDRAWAL', amountCents: amount, feeCents: fee }, totalAfter);
-        },
-      },
-    });
   }
 
   async function resolveReceiver(body) {
@@ -191,7 +132,7 @@ function createBankService({ store }) {
     if (receiver.id === sender.id) throw unprocessable('SELF_TRANSFER', '본인 계좌로는 송금할 수 없습니다.');
 
     return runOp({
-      user, account: sender, type: 'TRANSFER', rawKey: key,
+      user, account: sender, type: 'TRANSFER', rawKey: key, amount,
       work: {
         lock: async (tx) => tx.lockBankAccounts([sender.id, receiver.id]),
         run: async (tx, locked, idemKey) => {
@@ -312,12 +253,7 @@ function createBankService({ store }) {
       const frac = (r % 1000000n).toString().padStart(6, '0').replace(/0+$/, '');
       return frac ? `${whole}.${frac}` : `${whole}`;
     };
-    return {
-      currency: 'VL',
-      depositMax: formatCents(st.depositMaxCents),
-      withdrawFeeRate: rate(st.withdrawFeeRate),
-      transferFeeRate: rate(st.transferFeeRate),
-    };
+    return { currency: 'VL', transferFeeRate: rate(st.transferFeeRate) };
   }
 
   /** 원장 검증: 거래별 차변=대변, 계좌 잔액 캐시=원장 합계 */
@@ -325,7 +261,7 @@ function createBankService({ store }) {
     return store.verifyLedgerIntegrity();
   }
 
-  return { getAccounts, getAccount, deposit, withdraw, transfer, lookup, transactions, statement, policy, verifyLedger };
+  return { getAccounts, getAccount, transfer, lookup, transactions, statement, policy, verifyLedger };
 }
 
 module.exports = { createBankService };
