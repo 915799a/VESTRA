@@ -1,18 +1,21 @@
 {
   "name": "vestra-universe",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "VESTRA UNIVERSE - 가상 금융·경제·사회 시뮬레이션 플랫폼",
   "private": true,
   "main": "src/server.js",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
     "start:prod": "prisma migrate deploy && node src/server.js",
     "dev": "node --watch src/server.js",
-    "build": "prisma generate",
-    "test": "node --test \"tests/**/*.test.js\"",
+    "build": "prisma generate && npm test",
+    "test": "node scripts/run-tests.js",
     "prisma:generate": "prisma generate",
-    "prisma:migrate": "prisma migrate deploy"
+    "prisma:migrate": "prisma migrate deploy",
+    "ledger:verify": "node scripts/verify-ledger.js"
   },
   "dependencies": {
     "@prisma/client": "^6.2.0",

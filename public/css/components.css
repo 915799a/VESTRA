@@ -1,0 +1,72 @@
+/* ---- 레이아웃 ---- */
+.topbar { background: var(--navy); color: var(--white); padding: 14px 16px; padding-top: calc(14px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; justify-content: space-between; }
+.topbar h1 { font-size: 17px; letter-spacing: 1px; }
+.topbar .who { font-size: 13px; opacity: .8; }
+.page { padding: 16px; max-width: 640px; margin: 0 auto; padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+.page.narrow { padding-top: 32px; }
+.bottomnav { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: var(--white); border-top: 1px solid #e3e5ec; padding-bottom: env(safe-area-inset-bottom, 0px); z-index: 5; }
+.bottomnav a { flex: 1; text-align: center; padding: 10px 0 8px; color: var(--muted); text-decoration: none; font-size: 12px; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.bottomnav a .ico { font-size: 20px; line-height: 1; }
+.bottomnav a.active { color: var(--blue); font-weight: 700; }
+
+/* ---- 카드/목록 ---- */
+.card { background: var(--white); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 16px; }
+.card h2 { font-size: 16px; margin-bottom: 12px; }
+.hero { background: var(--navy); color: var(--white); }
+.hero .label { font-size: 13px; opacity: .75; }
+.hero .amount { font-size: 30px; font-weight: 700; margin: 4px 0 8px; word-break: break-all; }
+.hero .acct { font-size: 13px; opacity: .85; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hero button.copy { min-height: 32px; width: auto; padding: 0 12px; font-size: 12px; background: rgba(255,255,255,.18); border-radius: 999px; }
+.row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--bg); font-size: 14px; }
+.row:first-child { border-top: 0; }
+.row > span:first-child { color: var(--muted); flex-shrink: 0; }
+.row > span:last-child { text-align: right; word-break: break-all; }
+.actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.empty { text-align: center; color: var(--muted); padding: 28px 0; }
+
+.txlist { list-style: none; margin: 0; padding: 0; }
+.txitem { display: flex; justify-content: space-between; gap: 12px; padding: 14px 0; border-top: 1px solid var(--bg); }
+.txitem:first-child { border-top: 0; }
+.txitem .t1 { font-weight: 600; }
+.txitem .t2 { font-size: 12px; color: var(--muted); margin-top: 2px; word-break: break-all; }
+.txitem .amt { font-weight: 700; text-align: right; white-space: nowrap; }
+.txitem .amt.in { color: var(--success); }
+.txitem .bal { font-size: 12px; color: var(--muted); text-align: right; margin-top: 2px; white-space: nowrap; }
+
+/* ---- 폼/버튼 ---- */
+label.field { display: block; margin-bottom: 14px; }
+label.field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+input.input { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid #d5d8e2; border-radius: 12px; background: var(--white); color: var(--text); font-size: 16px; }
+input.input:focus { outline: 2px solid var(--blue); border-color: transparent; }
+.hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.err { color: var(--up); font-size: 13px; margin: 8px 0; min-height: 1em; }
+button.btn { min-height: 48px; width: 100%; border: 0; border-radius: 12px; background: var(--blue); color: var(--white); font-size: 16px; font-weight: 600; padding: 0 16px; }
+button.btn:active { opacity: .85; }
+button.btn:disabled { opacity: .5; }
+button.btn.secondary { background: #e4e7f4; color: var(--blue); }
+button.btn.ghost { background: transparent; color: var(--blue); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.chip { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid #d5d8e2; background: var(--white); color: var(--text); font-size: 14px; }
+.chip.on { background: var(--blue); border-color: var(--blue); color: var(--white); }
+.tabs { display: flex; background: #e4e7f4; border-radius: 12px; padding: 4px; margin-bottom: 16px; }
+.tabs button { flex: 1; min-height: 42px; border: 0; background: transparent; border-radius: 9px; font-weight: 600; color: var(--muted); }
+.tabs button.on { background: var(--white); color: var(--blue); box-shadow: var(--shadow); }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--white); background: var(--muted); }
+.badge.ok { background: var(--success); } .badge.warn { background: var(--warning); } .badge.bad { background: var(--up); }
+.receiver { background: var(--bg); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; }
+.receiver.warn { background: #fff4e0; }
+
+/* ---- 모달/토스트 ---- */
+#overlay:empty { display: none; }
+.modal-bg { position: fixed; inset: 0; background: rgba(17,22,93,.45); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
+.modal { background: var(--white); width: 100%; max-width: 640px; border-radius: 20px 20px 0 0; padding: 22px 20px calc(20px + env(safe-area-inset-bottom, 0px)); max-height: 90vh; overflow: auto; }
+.modal h2 { font-size: 18px; margin-bottom: 12px; }
+.modal .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+#toasts { position: fixed; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top, 0px)); z-index: 30; pointer-events: none; }
+.toast { background: #202A37; color: var(--white); padding: 12px 16px; border-radius: 12px; margin-bottom: 8px; box-shadow: var(--shadow); font-size: 14px; }
+.toast.ok { background: var(--success); } .toast.bad { background: var(--up); }
+.done { text-align: center; padding: 8px 0 4px; }
+.done .check { font-size: 44px; color: var(--success); }
+.skeleton { background: linear-gradient(90deg, #e9ebf2, #f4f5f9, #e9ebf2); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: 10px; height: 18px; margin: 10px 0; }
+@keyframes sk { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }

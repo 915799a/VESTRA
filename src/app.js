@@ -7,7 +7,7 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const { createApiRouter } = require('./routes');
 const { checkDatabase } = require('./db/prisma');
 
-function createApp({ config, logger, checkDb = checkDatabase }) {
+function createApp({ config, logger, checkDb = checkDatabase, services = null }) {
   const app = express();
   app.disable('x-powered-by');
   if (config.isProduction) app.set('trust proxy', 1);
@@ -15,7 +15,7 @@ function createApp({ config, logger, checkDb = checkDatabase }) {
   app.use(requestContext(logger));
   app.use(express.json({ limit: '100kb' }));
 
-  app.use('/api/v1', createApiRouter({ config, logger, checkDb }));
+  app.use('/api/v1', createApiRouter({ config, logger, checkDb, services }));
   app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: config.isProduction ? '1h' : 0 }));
 
   app.use(notFoundHandler);

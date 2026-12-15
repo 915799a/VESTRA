@@ -1,38 +1,53 @@
-(function () {
-  var el = function (id) { return document.getElementById(id); };
-  var BADGE = { ok: ['정상', 'ok'], up: ['연결됨', 'ok'], degraded: ['주의', 'warn'], down: ['연결 실패', 'bad'], not_configured: ['미설정', 'warn'] };
+import { el } from './components/ui.js';
+import { define, start, go, isCurrent } from './router.js';
+import { session, loadSession, logout } from './auth.js';
+import { loginPage } from './pages/login.js';
+import { registerPage } from './pages/register.js';
+import { homePage } from './pages/home.js';
+import { bankPage } from './pages/bank.js';
+import { transactionsPage } from './pages/transactions.js';
+import { statusPage } from './pages/status.js';
 
-  function badge(key) {
-    var b = BADGE[key] || [key, ''];
-    return '<span class="badge ' + b[1] + '">' + b[0] + '</span>';
-  }
-  function row(label, valueHtml) {
-    return '<div class="row"><span>' + label + '</span><span>' + valueHtml + '</span></div>';
-  }
-  function text(s) {
-    var d = document.createElement('div');
-    d.textContent = String(s);
-    return d.innerHTML;
-  }
+define('/login', { auth: false, render: loginPage });
+define('/register', { auth: false, render: registerPage });
+define('/status', { auth: false, render: statusPage });
+define('/', { auth: true, render: homePage, nav: 'home' });
+define('/bank', { auth: true, render: bankPage, nav: 'bank' });
+define('/transactions', { auth: true, render: transactionsPage, nav: 'tx' });
 
-  function load() {
-    el('result').innerHTML = '<div class="row"><span>확인 중…</span></div>';
-    fetch('/api/v1/health', { headers: { Accept: 'application/json' } })
-      .then(function (r) { return r.json(); })
-      .then(function (json) {
-        var d = json.data;
-        el('result').innerHTML =
-          row('서버', badge(d.status)) +
-          row('데이터베이스', badge(d.database.status)) +
-          row('버전', text(d.version)) +
-          row('환경', text(d.environment)) +
-          row('가동 시간', text(d.uptimeSeconds) + '초');
-      })
-      .catch(function () {
-        el('result').innerHTML = row('서버', badge('down'));
-      });
-  }
+const NAV = [
+  ['home', '/', '🏠', '홈'],
+  ['bank', '/bank', '🏦', '은행'],
+  ['tx', '/transactions', '🧾', '거래내역'],
+];
 
-  el('refresh').addEventListener('click', load);
-  load();
-})();
+const app = document.getElementById('app');
+let booted = false;
+
+async function render(path, cfg, token) {
+  if (!booted) { await loadSession(); booted = true; }
+  if (!isCurrent(token)) return;
+  if (cfg.auth && !session.user) { go('/login'); return; }
+  if (!cfg.auth && session.user && (path === '/login' || path === '/register')) { go('/'); return; }
+
+  const body = el('div', {});
+  const children = [];
+  if (session.user) {
+    children.push(el('header', { class: 'topbar' },
+      el('h1', {}, 'VESTRA'),
+      el('div', { class: 'who' }, `${session.user.username} · `, el('a', { href: '#', style: 'color:#fff', onclick: async (e) => { e.preventDefault(); await logout(); go('/login'); } }, '로그아웃'))));
+  } else {
+    children.push(el('header', { class: 'topbar' }, el('h1', {}, 'VESTRA UNIVERSE')));
+  }
+  children.push(body);
+  if (cfg.auth) {
+    children.push(el('nav', { class: 'bottomnav' }, NAV.map(([key, to, ico, label]) =>
+      el('a', { href: `#${to}`, class: cfg.nav === key ? 'active' : '' }, el('span', { class: 'ico' }, ico), label))));
+  }
+  app.replaceChildren(...children);
+  window.scrollTo(0, 0);
+  cfg.render(body, { token, isCurrent: () => isCurrent(token) });
+}
+
+window.addEventListener('vestra:unauthorized', () => { session.user = null; go('/login'); });
+start(render);

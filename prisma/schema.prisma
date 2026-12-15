@@ -1,5 +1,5 @@
-// VESTRA UNIVERSE - Prisma 스키마 (PHASE 0)
-// 이후 PHASE에서 모델을 추가하며, 변경은 항상 마이그레이션으로 관리합니다.
+// VESTRA UNIVERSE - Prisma 스키마
+// 변경은 항상 마이그레이션으로 관리합니다. (PHASE 0: system_settings / PHASE 1: 회원·은행·원장)
 
 generator client {
   provider = "prisma-client-js"
@@ -19,4 +19,126 @@ model SystemSetting {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("system_settings")
+}
+
+model User {
+  id            String   @id @default(uuid()) @db.Uuid
+  username      String
+  usernameKey   String   @unique @map("username_key")
+  email         String   @unique
+  passwordHash  String   @map("password_hash")
+  accountStatus String   @default("ACTIVE") @map("account_status")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  sessions     UserSession[]
+  bankAccounts BankAccount[]
+
+  @@map("users")
+}
+
+model UserSession {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  sessionTokenHash String   @unique @map("session_token_hash")
+  expiresAt        DateTime @map("expires_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model LedgerAccount {
+  id          String   @id @default(uuid()) @db.Uuid
+  ownerType   String   @map("owner_type")
+  ownerId     String?  @map("owner_id") @db.Uuid
+  accountType String   @map("account_type")
+  currency    String   @default("VL")
+  status      String   @default("ACTIVE")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  bankAccount BankAccount?
+  entries     LedgerEntry[]
+
+  @@unique([ownerType, ownerId, accountType])
+  @@map("ledger_accounts")
+}
+
+model BankAccount {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  accountNumber    String   @unique @map("account_number")
+  accountType      String   @default("CHECKING") @map("account_type")
+  currency         String   @default("VL")
+  status           String   @default("ACTIVE")
+  availableBalance Decimal  @default(0) @map("available_balance") @db.Decimal(20, 2)
+  reservedBalance  Decimal  @default(0) @map("reserved_balance") @db.Decimal(20, 2)
+  ledgerAccountId  String   @unique @map("ledger_account_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user            User          @relation(fields: [userId], references: [id])
+  ledgerAccount   LedgerAccount @relation(fields: [ledgerAccountId], references: [id])
+  sentTransfers   Transfer[]    @relation("TransferSender")
+  receivedTransfers Transfer[]  @relation("TransferReceiver")
+
+  @@index([userId])
+  @@map("bank_accounts")
+}
+
+model LedgerTransaction {
+  id              String   @id @default(uuid()) @db.Uuid
+  transactionType String   @map("transaction_type")
+  referenceId     String?  @map("reference_id")
+  idempotencyKey  String?  @unique @map("idempotency_key")
+  status          String   @default("COMPLETED")
+  description     String
+  amount          Decimal  @db.Decimal(20, 2)
+  fee             Decimal  @default(0) @db.Decimal(20, 2)
+  memo            String?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  entries  LedgerEntry[]
+  transfer Transfer?
+
+  @@map("ledger_transactions")
+}
+
+model LedgerEntry {
+  id              String   @id @default(uuid()) @db.Uuid
+  transactionId   String   @map("transaction_id") @db.Uuid
+  ledgerAccountId String   @map("ledger_account_id") @db.Uuid
+  debitAmount     Decimal  @default(0) @map("debit_amount") @db.Decimal(20, 2)
+  creditAmount    Decimal  @default(0) @map("credit_amount") @db.Decimal(20, 2)
+  balanceAfter    Decimal? @map("balance_after") @db.Decimal(20, 2)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id])
+  ledgerAccount LedgerAccount     @relation(fields: [ledgerAccountId], references: [id])
+
+  @@index([ledgerAccountId, createdAt])
+  @@index([transactionId])
+  @@map("ledger_entries")
+}
+
+model Transfer {
+  id                  String   @id @default(uuid()) @db.Uuid
+  senderAccountId     String   @map("sender_account_id") @db.Uuid
+  receiverAccountId   String   @map("receiver_account_id") @db.Uuid
+  amount              Decimal  @db.Decimal(20, 2)
+  fee                 Decimal  @default(0) @db.Decimal(20, 2)
+  status              String   @default("COMPLETED")
+  memo                String?
+  ledgerTransactionId String   @unique @map("ledger_transaction_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  senderAccount     BankAccount       @relation("TransferSender", fields: [senderAccountId], references: [id])
+  receiverAccount   BankAccount       @relation("TransferReceiver", fields: [receiverAccountId], references: [id])
+  ledgerTransaction LedgerTransaction @relation(fields: [ledgerTransactionId], references: [id])
+
+  @@index([senderAccountId])
+  @@index([receiverAccountId])
+  @@map("transfers")
 }

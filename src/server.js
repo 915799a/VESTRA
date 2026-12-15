@@ -13,9 +13,18 @@ try {
 
 const logger = createLogger(config.logLevel);
 const { createApp } = require('./app');
-const { disconnectDatabase } = require('./db/prisma');
+const { disconnectDatabase, getPrisma } = require('./db/prisma');
 
-const app = createApp({ config, logger });
+let services = null;
+if (config.databaseUrl) {
+  const { PrismaStore } = require('./stores/prismaStore');
+  const { createServices } = require('./services');
+  services = createServices({ store: new PrismaStore(getPrisma()) });
+} else {
+  logger.warn('database_not_configured', { note: '회원/은행 API가 비활성화됩니다. DATABASE_URL을 설정하세요.' });
+}
+
+const app = createApp({ config, logger, services });
 const server = app.listen(config.port, config.host, () => {
   logger.info('server_started', { port: config.port, host: config.host, env: config.nodeEnv, database: config.databaseUrl ? 'configured' : 'not_configured' });
 });
