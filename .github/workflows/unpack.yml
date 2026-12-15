@@ -2,7 +2,7 @@ name: unpack-vestra-zip
 on:
   push:
     paths:
-      - 'vestra-upload.zip'
+      - '*.zip'
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,9 +13,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack
         run: |
-          test -f vestra-upload.zip || { echo "zip 없음"; exit 0; }
-          unzip -oq vestra-upload.zip
-          rm vestra-upload.zip
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then echo "zip 없음"; exit 0; fi
+          for z in "${zips[@]}"; do
+            unzip -oq "$z"
+            rm -- "$z"
+          done
           git config user.name "vestra-bot"
           git config user.email "vestra-bot@users.noreply.github.com"
           git add -A
