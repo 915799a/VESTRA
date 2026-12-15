@@ -3,10 +3,11 @@
 const { createHasher } = require('./passwordHasher');
 const { createAuthService } = require('./authService');
 const { createBankService } = require('./bankService');
+const { createMarketService } = require('./marketService');
 const { createRateLimiter } = require('../utils/rateLimiter');
 
 /** 운영용 서비스 묶음 조립 */
-function createServices({ store }) {
+function createServices({ store, marketStore }) {
   const hasher = createHasher();
   const auth = createAuthService({
     store, hasher,
@@ -14,7 +15,8 @@ function createServices({ store }) {
     loginFailLimiter: createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5 }),
   });
   const bank = createBankService({ store });
-  return { auth, bank, store };
+  const market = createMarketService({ store: marketStore });
+  return { auth, bank, market, store };
 }
 
 module.exports = { createServices };

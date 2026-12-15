@@ -89,3 +89,26 @@ test('csrfGuard: 다른 출처의 POST 거절, 같은 출처/Origin 없음 허�
   assert.equal(run(mk('POST', 'not a url')).passed, false);
   assert.equal(run(mk('GET', 'https://evil.example')).passed, true);
 });
+
+test('시장 컨트롤러: 인증 필요, 배열 쿼리 무시, 결과 전달', async () => {
+  const { createMarketController } = require('../../src/controllers/marketController');
+  const { createMarketService } = require('../../src/services/marketService');
+  const { createMemoryMarketStore } = require('../helpers/memoryMarketStore');
+  const s = setup();
+  const market = createMarketService({ store: createMemoryMarketStore() });
+  const route = createRouteFactory({ authenticate: s.auth.authenticate, config: { isProduction: false } });
+  const mc = createMarketController({ market });
+  const reg = await call(route(createAuthController({ auth: s.auth, bank: s.bank }).register, { auth: false }),
+    fakeReq({ method: 'POST', body: { username: 'Alice', email: 'a@t.com', password: 'password123' } }));
+  const cookie = `${COOKIE_NAME}=${reg.res.cookies[COOKIE_NAME].v}`;
+
+  assert.equal((await call(route(mc.stocks), fakeReq({}))).err.statusCode, 401);
+  const ok = await call(route(mc.stocks), fakeReq({ cookie, query: { q: ['x', 'y'], industry: 'SEMI', pageSize: '60' } }));
+  assert.equal(ok.res.body.data.total, 5);
+  const one = await call(route(mc.stock), fakeReq({ cookie, params: { ticker: 'lmnt' } }));
+  assert.equal(one.res.body.data.companyName, '루미온 테크');
+  const miss = await call(route(mc.stock), fakeReq({ cookie, params: { ticker: 'NOPE' } }));
+  assert.equal(miss.err.statusCode, 404);
+  const sum = await call(route(mc.summary), fakeReq({ cookie }));
+  assert.equal(sum.res.body.data.listedCount, 55);
+});

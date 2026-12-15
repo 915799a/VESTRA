@@ -10,13 +10,15 @@ const skip = !hasExpress && 'express 미설치';
 const { loadEnv } = require('../../src/config/env');
 const { createLogger } = require('../../src/utils/logger');
 const { setup } = require('../helpers/setup');
+const { createMarketService } = require('../../src/services/marketService');
+const { createMemoryMarketStore } = require('../helpers/memoryMarketStore');
 
 async function withApp(fn) {
   const { createApp } = require('../../src/app');
   const s = setup();
   const app = createApp({
     config: loadEnv({ NODE_ENV: 'test' }), logger: createLogger('error'),
-    checkDb: async () => ({ status: 'up' }), services: { auth: s.auth, bank: s.bank, store: s.store },
+    checkDb: async () => ({ status: 'up' }), services: { auth: s.auth, bank: s.bank, market: createMarketService({ store: createMemoryMarketStore() }), store: s.store },
   });
   const server = await new Promise((res) => { const x = app.listen(0, '127.0.0.1', () => res(x)); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -78,5 +80,35 @@ test('HTTP: 인증 없이 은행 API 접근 401, 잘못된 JSON 400, 다른 출�
     assert.equal(inv.status, 400);
     assert.equal(inv.json.error.code, 'VALIDATION_ERROR');
     assert.equal((await c('GET', '/api/v1/health')).json.data.status, 'ok');
+  });
+});
+
+test('HTTP 시장 API: 로그인 필요, 55개 종목, 상세/기업/검색, 잘못된 입력', { skip }, async () => {
+  await withApp(async (base) => {
+    const c = client(base);
+    assert.equal((await c('GET', '/api/v1/market/stocks')).status, 401);
+    assert.equal((await c('GET', '/api/v1/companies')).status, 401);
+    await c('POST', '/api/v1/auth/register', { username: 'Alice', email: 'a@t.com', password: 'password123' });
+
+    const sum = await c('GET', '/api/v1/market/summary');
+    assert.equal(sum.json.data.listedCount, 55);
+    const list = await c('GET', '/api/v1/market/stocks?pageSize=60&sort=name');
+    assert.equal(list.json.data.total, 55);
+    assert.equal((await c('GET', '/api/v1/market/stocks?q=%EB%A3%A8%EB%AF%B8%EC%98%A8')).json.data.items[0].ticker, 'LMNT');
+    assert.equal((await c('GET', '/api/v1/market/stocks?industry=GAME')).json.data.total, 5);
+    assert.equal((await c('GET', '/api/v1/market/stocks?sort=bogus')).status, 400);
+    assert.equal((await c('GET', '/api/v1/market/stocks?q[]=a')).json.success, true); // 배열 쿼리는 무시
+
+    const d = await c('GET', '/api/v1/market/stocks/lmnt');
+    assert.equal(d.json.data.price, '25000.00');
+    assert.equal((await c('GET', '/api/v1/market/stocks/NOPE')).status, 404);
+
+    const companies = await c('GET', '/api/v1/companies?pageSize=60');
+    assert.equal(companies.json.data.total, 55);
+    const id = companies.json.data.items[0].id;
+    assert.equal((await c('GET', `/api/v1/companies/${id}`)).status, 200);
+    assert.equal((await c('GET', `/api/v1/companies/${id}/financials`)).json.data.financials.length, 2);
+    assert.equal((await c('GET', `/api/v1/companies/${id}/executives`)).json.data.executives[0].position, 'CEO');
+    assert.equal((await c('GET', '/api/v1/companies/not-a-uuid')).status, 404);
   });
 });

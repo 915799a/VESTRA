@@ -142,3 +142,129 @@ model Transfer {
   @@index([receiverAccountId])
   @@map("transfers")
 }
+
+// ===================== PHASE 2: 기업·종목 =====================
+
+model Country {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String   @unique
+  capital   String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  companies Company[]
+
+  @@map("countries")
+}
+
+model Industry {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  name        String   @unique
+  targetCount Int      @map("target_count")
+  sortOrder   Int      @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  companies Company[]
+
+  @@map("industries")
+}
+
+model Person {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  ceoOf      Company[]
+  executives CompanyExecutive[]
+
+  @@map("persons")
+}
+
+model Company {
+  id                String   @id @default(uuid()) @db.Uuid
+  companyName       String   @unique @map("company_name")
+  ticker            String   @unique
+  industryId        String   @map("industry_id") @db.Uuid
+  countryId         String   @map("country_id") @db.Uuid
+  ceoId             String?  @map("ceo_id") @db.Uuid
+  description       String
+  foundedAt         DateTime @map("founded_at") @db.Date
+  listingStatus     String   @default("LISTED") @map("listing_status")
+  financialStatus   String   @map("financial_status")
+  sharesOutstanding BigInt   @map("shares_outstanding")
+  creditRating      String   @map("credit_rating")
+  reputation        Int
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  industry   Industry           @relation(fields: [industryId], references: [id])
+  country    Country            @relation(fields: [countryId], references: [id])
+  ceo        Person?            @relation(fields: [ceoId], references: [id])
+  executives CompanyExecutive[]
+  financials CompanyFinancial[]
+  listing    StockListing?
+
+  @@index([industryId])
+  @@index([listingStatus])
+  @@map("companies")
+}
+
+model CompanyExecutive {
+  id        String    @id @default(uuid()) @db.Uuid
+  personId  String    @map("person_id") @db.Uuid
+  companyId String    @map("company_id") @db.Uuid
+  position  String
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
+
+  person  Person  @relation(fields: [personId], references: [id])
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@index([companyId])
+  @@map("company_executives")
+}
+
+model CompanyFinancial {
+  id              String   @id @default(uuid()) @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  financialPeriod String   @map("financial_period")
+  revenue         Decimal  @db.Decimal(24, 2)
+  operatingIncome Decimal  @map("operating_income") @db.Decimal(24, 2)
+  netIncome       Decimal  @map("net_income") @db.Decimal(24, 2)
+  totalAssets     Decimal  @map("total_assets") @db.Decimal(24, 2)
+  totalDebt       Decimal  @map("total_debt") @db.Decimal(24, 2)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  company Company @relation(fields: [companyId], references: [id])
+
+  @@unique([companyId, financialPeriod])
+  @@map("company_financials")
+}
+
+model Exchange {
+  id   String @id @default(uuid()) @db.Uuid
+  code String @unique
+  name String
+
+  listings StockListing[]
+
+  @@map("exchanges")
+}
+
+model StockListing {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @unique @map("company_id") @db.Uuid
+  exchangeId    String    @map("exchange_id") @db.Uuid
+  status        String    @default("LISTED")
+  listedAt      DateTime  @map("listed_at")
+  delistedAt    DateTime? @map("delisted_at")
+  lastPrice     Decimal   @map("last_price") @db.Decimal(20, 2)
+  previousClose Decimal   @map("previous_close") @db.Decimal(20, 2)
+
+  company  Company  @relation(fields: [companyId], references: [id])
+  exchange Exchange @relation(fields: [exchangeId], references: [id])
+
+  @@index([status])
+  @@map("stock_listings")
+}

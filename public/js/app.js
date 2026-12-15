@@ -7,24 +7,29 @@ import { homePage } from './pages/home.js';
 import { bankPage } from './pages/bank.js';
 import { transactionsPage } from './pages/transactions.js';
 import { statusPage } from './pages/status.js';
+import { marketPage } from './pages/market.js';
+import { stockPage } from './pages/stock.js';
 
 define('/login', { auth: false, render: loginPage });
 define('/register', { auth: false, render: registerPage });
 define('/status', { auth: false, render: statusPage });
 define('/', { auth: true, render: homePage, nav: 'home' });
 define('/bank', { auth: true, render: bankPage, nav: 'bank' });
+define('/market', { auth: true, render: marketPage, nav: 'market' });
+define('/stock/:ticker', { auth: true, render: stockPage, nav: 'market' });
 define('/transactions', { auth: true, render: transactionsPage, nav: 'tx' });
 
 const NAV = [
   ['home', '/', '🏠', '홈'],
   ['bank', '/bank', '🏦', '은행'],
-  ['tx', '/transactions', '🧾', '거래내역'],
+  ['market', '/market', '📈', '시장'],
+  ['tx', '/transactions', '🧾', '내역'],
 ];
 
 const app = document.getElementById('app');
 let booted = false;
 
-async function render(path, cfg, token) {
+async function render(path, cfg, token, params) {
   if (!booted) { await loadSession(); booted = true; }
   if (!isCurrent(token)) return;
   if (cfg.auth && !session.user) { go('/login'); return; }
@@ -46,7 +51,7 @@ async function render(path, cfg, token) {
   }
   app.replaceChildren(...children);
   window.scrollTo(0, 0);
-  cfg.render(body, { token, isCurrent: () => isCurrent(token) });
+  cfg.render(body, { token, params, isCurrent: () => isCurrent(token) });
 }
 
 window.addEventListener('vestra:unauthorized', () => { session.user = null; go('/login'); });

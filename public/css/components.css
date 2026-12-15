@@ -70,3 +70,26 @@ button.btn.ghost { background: transparent; color: var(--blue); }
 .skeleton { background: linear-gradient(90deg, #e9ebf2, #f4f5f9, #e9ebf2); background-size: 200% 100%; animation: sk 1.2s infinite; border-radius: 10px; height: 18px; margin: 10px 0; }
 @keyframes sk { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+/* ---- 시장 ---- */
+.chips.scroll { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; -webkit-overflow-scrolling: touch; }
+.chips.scroll .chip { flex-shrink: 0; }
+select.input { appearance: auto; }
+.searchbar { display: flex; gap: 8px; margin-bottom: 12px; }
+.searchbar .input { flex: 1; }
+.searchbar select { width: 132px; flex-shrink: 0; }
+.stocklist { list-style: none; margin: 0; padding: 0; }
+.stockrow { display: flex; justify-content: space-between; gap: 12px; padding: 14px 4px; border-top: 1px solid var(--bg); min-height: 64px; cursor: pointer; }
+.stockrow:first-child { border-top: 0; }
+.stockrow:active { background: #f6f7fb; }
+.stockrow .nm { font-weight: 600; }
+.stockrow .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.stockrow .px { text-align: right; white-space: nowrap; }
+.stockrow .px b { font-size: 16px; }
+.up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--muted); }
+.chg { font-size: 13px; margin-top: 2px; }
+.price-hero .price { font-size: 32px; font-weight: 700; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+button.btn:disabled.buy { background: var(--up); opacity: .35; }
+button.btn:disabled.sell { background: var(--down); opacity: .35; }
+.desc { line-height: 1.6; }

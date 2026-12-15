@@ -100,3 +100,28 @@ export function confirmDialog({ title, rows, confirmText = '확인', onConfirm }
 export function skeleton(n = 3) {
   return el('div', {}, Array.from({ length: n }, () => el('div', { class: 'skeleton' })));
 }
+
+/** 큰 금액을 읽기 쉽게: 7233671203908.00 → "7.23조", 1234500000.00 → "12.3억" (문자열/BigInt로만 계산) */
+export function bigVl(s) {
+  const m = /^(-?)(\d+)(?:\.\d+)?$/.exec(String(s ?? ''));
+  if (!m) return '-';
+  const n = BigInt(m[2]);
+  const sign = m[1];
+  const fmt = (v, unit) => `${sign}${(v / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${(v % 100n).toString().padStart(2, '0')}${unit}`;
+  if (n >= 10n ** 12n) return fmt(n / 10n ** 10n, '조');
+  if (n >= 10n ** 8n) return fmt(n / 10n ** 6n, '억');
+  return `${sign}${vl(m[2])}`;
+}
+
+/** 등락 표시: ▲ 1,250.00 (+5.00%) / ▼ ... / - (색상만으로 구분하지 않음) */
+export function changeInfo(change, rate) {
+  const n = Number(change);
+  const dir = n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
+  const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '–';
+  const sign = dir === 'up' ? '+' : '';
+  const abs = String(change).replace('-', '');
+  return { dir, text: `${arrow} ${vl(abs)} (${sign}${rate}%)`, short: `${arrow} ${sign}${rate}%` };
+}
+
+export const FIN_STATUS = { GROWTH: '성장', STABLE: '안정', STAGNANT: '정체', CRISIS: '위기', RESTRUCTURING: '구조조정', BANKRUPTCY_RISK: '파산 위험' };
+export const LISTING_STATUS = { LISTED: '거래 중', HALTED: '거래 정지', DELISTED: '상장 폐지', PENDING: '상장 대기' };

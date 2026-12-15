@@ -18,8 +18,9 @@ const { disconnectDatabase, getPrisma } = require('./db/prisma');
 let services = null;
 if (config.databaseUrl) {
   const { PrismaStore } = require('./stores/prismaStore');
+  const { PrismaMarketStore } = require('./stores/prismaMarketStore');
   const { createServices } = require('./services');
-  services = createServices({ store: new PrismaStore(getPrisma()) });
+  services = createServices({ store: new PrismaStore(getPrisma()), marketStore: new PrismaMarketStore(getPrisma()) });
 } else {
   logger.warn('database_not_configured', { note: '회원/은행 API가 비활성화됩니다. DATABASE_URL을 설정하세요.' });
 }
