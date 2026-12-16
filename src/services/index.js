@@ -4,6 +4,7 @@ const { createHasher } = require('./passwordHasher');
 const { createAuthService } = require('./authService');
 const { createBankService } = require('./bankService');
 const { createMarketService } = require('./marketService');
+const { createTradingService } = require('./tradingService');
 const { createRateLimiter } = require('../utils/rateLimiter');
 
 /** 운영용 서비스 묶음 조립 */
@@ -16,7 +17,8 @@ function createServices({ store, marketStore }) {
   });
   const bank = createBankService({ store });
   const market = createMarketService({ store: marketStore });
-  return { auth, bank, market, store };
+  const trading = createTradingService({ store });
+  return { auth, bank, market, trading, store };
 }
 
 module.exports = { createServices };

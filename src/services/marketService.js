@@ -4,7 +4,7 @@ const { validation, notFound } = require('../utils/errors');
 const { formatCents } = require('../utils/money');
 const { str } = require('../utils/validate');
 
-const SORTS = ['marketCap', 'name', 'price', 'changeRate'];
+const SORTS = ['marketCap', 'name', 'price', 'changeRate', 'volume', 'turnover'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ratio = (num, den) => (den === 0n ? null : (num * 10000n) / den); // 1/100 % 단위(bp)
 const pct = (bp) => (bp === null ? null : formatCents(bp));
@@ -26,13 +26,15 @@ function createMarketService({ store }) {
       previousClose: formatCents(prev),
       change: formatCents(change),
       changeRate: pct(ratio(change, prev)),
+      volume: l.volume === undefined ? '0' : l.volume.toString(),
+      turnover: formatCents(l.turnoverCents || 0n),
       sharesOutstanding: c.sharesOutstanding.toString(),
       marketCap: formatCents(price * c.sharesOutstanding),
       listedAt: l.listedAt.toISOString(),
-      _price: price, _changeBp: ratio(change, prev) ?? 0n, _cap: price * c.sharesOutstanding,
+      _price: price, _changeBp: ratio(change, prev) ?? 0n, _cap: price * c.sharesOutstanding, _volume: l.volume || 0n, _turnover: l.turnoverCents || 0n,
     };
   }
-  const publicStock = (v) => { const { _price, _changeBp, _cap, ...rest } = v; return rest; };
+  const publicStock = (v) => { const { _price, _changeBp, _cap, _volume, _turnover, ...rest } = v; return rest; };
 
   function financialView(f) {
     return {
@@ -111,7 +113,7 @@ function createMarketService({ store }) {
       .filter((v) => (!industry || v.industry.code === industry)
         && (!q || v.companyName.toLowerCase().includes(q) || v.ticker.toLowerCase().includes(q)));
 
-    const key = { marketCap: (v) => v._cap, name: (v) => v.companyName, price: (v) => v._price, changeRate: (v) => v._changeBp }[sort];
+    const key = { marketCap: (v) => v._cap, name: (v) => v.companyName, price: (v) => v._price, changeRate: (v) => v._changeBp, volume: (v) => v._volume, turnover: (v) => v._turnover }[sort];
     const dir = order === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
       const x = key(a); const y = key(b);

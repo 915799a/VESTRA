@@ -3,12 +3,23 @@
 const crypto = require('node:crypto');
 const { StoreConflictError, StoreNegativeBalanceError } = require('../../src/utils/errors');
 
-function createMemoryStore({ now = () => new Date(), settings = {} } = {}) {
+function createMemoryStore({ now = () => new Date(), settings = {}, market = null } = {}) {
   let state;
   const fresh = () => ({
     users: [], sessions: [], bankAccounts: [], ledgerAccounts: [], ledgerTx: [], entries: [], transfers: [], settings: { ...settings }, seq: 0,
+    listings: [], orders: [], positions: [], executions: [], candles: [],
   });
   state = fresh();
+  if (market) {
+    state.listings = market.listings.map((l) => {
+      const c = market.companies.find((x) => x.id === l.companyId);
+      return {
+        id: l.id, companyId: l.companyId, ticker: c.ticker, companyName: c.companyName, status: l.status,
+        lastPriceCents: l.lastPriceCents, previousCloseCents: l.previousCloseCents, referencePriceCents: l.referencePriceCents,
+        volume: 0n, turnoverCents: 0n,
+      };
+    });
+  }
   for (const t of ['TREASURY', 'FEE_REVENUE']) {
     state.ledgerAccounts.push({ id: crypto.randomUUID(), ownerType: 'SYSTEM', ownerId: null, accountType: t, status: 'ACTIVE' });
   }
@@ -20,16 +31,18 @@ function createMemoryStore({ now = () => new Date(), settings = {} } = {}) {
     bankAccounts: s.bankAccounts.map((x) => ({ ...x })), ledgerAccounts: s.ledgerAccounts.map((x) => ({ ...x })),
     ledgerTx: s.ledgerTx.map((x) => ({ ...x })), entries: s.entries.map((x) => ({ ...x })),
     transfers: s.transfers.map((x) => ({ ...x })), settings: { ...s.settings },
+    listings: s.listings.map((x) => ({ ...x })), orders: s.orders.map((x) => ({ ...x })), positions: s.positions.map((x) => ({ ...x })),
+    executions: s.executions.map((x) => ({ ...x })), candles: s.candles.map((x) => ({ ...x })),
   });
 
   const view = {
     findUserByUsernameKey: async (k) => state.users.find((u) => u.usernameKey === k) || null,
     findUserByEmail: async (e) => state.users.find((u) => u.email === e) || null,
     findUserById: async (id) => state.users.find((u) => u.id === id) || null,
-    createUser: async ({ username, usernameKey, email, passwordHash }) => {
+    createUser: async ({ username, usernameKey, email, passwordHash, accountStatus = 'ACTIVE' }) => {
       if (state.users.some((u) => u.usernameKey === usernameKey)) throw new StoreConflictError('username');
       if (state.users.some((u) => u.email === email)) throw new StoreConflictError('email');
-      const u = { id: crypto.randomUUID(), username, usernameKey, email, passwordHash, accountStatus: 'ACTIVE', createdAt: now() };
+      const u = { id: crypto.randomUUID(), username, usernameKey, email, passwordHash, accountStatus, createdAt: now() };
       state.users.push(u);
       return { ...u };
     },
@@ -138,6 +151,93 @@ function createMemoryStore({ now = () => new Date(), settings = {} } = {}) {
       rows.sort((a, b) => (b.createdAt - a.createdAt) || (b.seq - a.seq));
       return rows.length ? rows[0].balanceAfterCents : null;
     },
+
+
+    // ---------------- PHASE 3: 거래 ----------------
+    getListingById: async (id) => { const l = state.listings.find((x) => x.id === id); return l ? { ...l } : null; },
+    getListingByTicker: async (t) => { const l = state.listings.find((x) => x.ticker === t); return l ? { ...l } : null; },
+    listActiveListings: async () => state.listings.filter((l) => l.status !== 'DELISTED').map((l) => ({ ...l })),
+    lockListing: async (id) => ({ ...state.listings.find((x) => x.id === id) }),
+    updateListing: async (id, p) => {
+      const l = state.listings.find((x) => x.id === id);
+      if (p.lastPriceCents !== undefined) l.lastPriceCents = p.lastPriceCents;
+      if (p.referencePriceCents !== undefined) l.referencePriceCents = p.referencePriceCents;
+      if (p.volumeDelta) l.volume += p.volumeDelta;
+      if (p.turnoverDeltaCents) l.turnoverCents += p.turnoverDeltaCents;
+    },
+    adjustBalances: async (id, { availableDelta = 0n, reservedDelta = 0n }) => {
+      const a = state.bankAccounts.find((x) => x.id === id);
+      if (a.availableCents + availableDelta < 0n || a.reservedCents + reservedDelta < 0n) throw new StoreNegativeBalanceError();
+      a.availableCents += availableDelta; a.reservedCents += reservedDelta;
+      return { availableCents: a.availableCents, reservedCents: a.reservedCents };
+    },
+    getMarketMaker: async () => {
+      const u = state.users.find((x) => x.accountStatus === 'SYSTEM');
+      if (!u) return null;
+      const a = state.bankAccounts.find((x) => x.userId === u.id);
+      return { user: { id: u.id, username: u.username }, account: withOwner(a) };
+    },
+
+    insertOrder: async (o) => {
+      if (o.idempotencyKey && state.orders.some((x) => x.idempotencyKey === o.idempotencyKey)) throw new StoreConflictError('idempotency_key');
+      state.seq += 1;
+      const row = { filledQuantity: 0n, filledNotionalCents: 0n, reservedCashCents: 0n, idempotencyKey: null, limitPriceCents: null, ...o, id: crypto.randomUUID(), seq: state.seq, createdAt: now() };
+      state.orders.push(row);
+      return { ...row };
+    },
+    updateOrder: async (id, patch) => { Object.assign(state.orders.find((x) => x.id === id), patch); },
+    getOrder: async (id) => { const o = state.orders.find((x) => x.id === id); return o ? { ...o } : null; },
+    findOrderByIdempotencyKey: async (k) => { const o = state.orders.find((x) => x.idempotencyKey === k); return o ? { ...o } : null; },
+    countOpenOrders: async (userId) => state.orders.filter((o) => o.userId === userId && ['OPEN', 'PARTIALLY_FILLED'].includes(o.status)).length,
+    listOpenOrders: async ({ listingId, side, limit }) => {
+      const rows = state.orders.filter((o) => o.listingId === listingId && o.side === side && o.orderType === 'LIMIT'
+        && ['OPEN', 'PARTIALLY_FILLED'].includes(o.status) && o.remainingQuantity > 0n);
+      const dir = side === 'BUY' ? -1 : 1;
+      rows.sort((a, b) => {
+        if (a.limitPriceCents !== b.limitPriceCents) return a.limitPriceCents < b.limitPriceCents ? -dir : dir;
+        return a.seq - b.seq;
+      });
+      return rows.slice(0, limit).map((o) => ({ ...o }));
+    },
+    listOpenOrdersForUser: async ({ listingId, userId }) => state.orders.filter((o) => o.listingId === listingId && o.userId === userId
+      && ['OPEN', 'PARTIALLY_FILLED'].includes(o.status)).map((o) => ({ ...o })),
+    listUserOrders: async ({ userId, statuses, listingId, offset, limit }) => {
+      let rows = state.orders.filter((o) => o.userId === userId && (!statuses || statuses.includes(o.status)) && (!listingId || o.listingId === listingId));
+      rows.sort((a, b) => b.seq - a.seq);
+      return { total: rows.length, rows: rows.slice(offset, offset + limit).map((o) => ({ ...o })) };
+    },
+
+    getPosition: async (userId, listingId) => {
+      const p = state.positions.find((x) => x.userId === userId && x.listingId === listingId);
+      return p ? { ...p } : null;
+    },
+    savePosition: async (p) => {
+      const i = state.positions.findIndex((x) => x.userId === p.userId && x.listingId === p.listingId);
+      if (p.quantity < 0n || p.reservedQuantity < 0n || p.reservedQuantity > p.quantity) throw new Error('position constraint');
+      if (i >= 0) state.positions[i] = { ...p }; else state.positions.push({ ...p });
+    },
+    listPositions: async (userId) => state.positions.filter((p) => p.userId === userId).map((p) => ({ ...p })),
+
+    insertExecution: async (e) => { state.seq += 1; state.executions.push({ ...e, id: crypto.randomUUID(), seq: state.seq }); },
+    listExecutions: async ({ listingId, limit }) => state.executions.filter((e) => e.listingId === listingId)
+      .sort((a, b) => b.seq - a.seq).slice(0, limit).map((e) => ({ ...e })),
+    listUserExecutions: async ({ userId, offset, limit }) => {
+      const rows = state.executions.filter((e) => e.buyerUserId === userId || e.sellerUserId === userId).sort((a, b) => b.seq - a.seq);
+      return { total: rows.length, rows: rows.slice(offset, offset + limit).map((e) => ({ ...e })) };
+    },
+    recordCandle: async (listingId, at, priceCents, qty, turnoverCents) => {
+      const bucket = new Date(Math.floor(at.getTime() / 60000) * 60000);
+      const c = state.candles.find((x) => x.listingId === listingId && x.bucketStart.getTime() === bucket.getTime());
+      if (!c) {
+        state.candles.push({ listingId, bucketStart: bucket, openCents: priceCents, highCents: priceCents, lowCents: priceCents, closeCents: priceCents, volume: qty, turnoverCents });
+      } else {
+        if (priceCents > c.highCents) c.highCents = priceCents;
+        if (priceCents < c.lowCents) c.lowCents = priceCents;
+        c.closeCents = priceCents; c.volume += qty; c.turnoverCents += turnoverCents;
+      }
+    },
+    listCandles: async (listingId, from) => state.candles.filter((c) => c.listingId === listingId && c.bucketStart >= from)
+      .sort((a, b) => a.bucketStart - b.bucketStart).map((c) => ({ ...c })),
 
     verifyLedgerIntegrity: async () => {
       const unbalancedTransactions = [];

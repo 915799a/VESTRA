@@ -26,6 +26,12 @@ if (config.databaseUrl) {
 }
 
 const app = createApp({ config, logger, services });
+if (services) {
+  // 가상 시장 참여자(유동성 공급자)와 호가를 준비한다. 실패해도 서버는 계속 동작하며 다음 시작 때 다시 시도한다.
+  services.trading.bootstrap()
+    .then((r) => logger.info('market_bootstrap', r))
+    .catch((e) => logger.error('market_bootstrap_failed', { message: e.message }));
+}
 const server = app.listen(config.port, config.host, () => {
   logger.info('server_started', { port: config.port, host: config.host, env: config.nodeEnv, database: config.databaseUrl ? 'configured' : 'not_configured' });
 });

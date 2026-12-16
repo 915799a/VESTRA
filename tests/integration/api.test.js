@@ -113,3 +113,51 @@ test('HTTP 시장 API: 로그인 필요, 55개 종목, 상세/기업/검색, 잘
     assert.equal((await c('GET', '/api/v1/companies/not-a-uuid')).status, 404);
   });
 });
+
+test('HTTP 주식 거래: 주문 → 체결 → 호가창 → 포트폴리오 → 취소, 입력 오류와 권한', { skip }, async () => {
+  const { createTradingService } = require('../../src/services/tradingService');
+  const { buildInitialMarket } = require('../../src/services/seedBuilder');
+  const { createApp } = require('../../src/app');
+  const s = setup({ withMarket: true });
+  const trading = createTradingService({ store: s.store });
+  await trading.bootstrap();
+  const app = createApp({
+    config: loadEnv({ NODE_ENV: 'test' }), logger: createLogger('error'), checkDb: async () => ({ status: 'up' }),
+    services: { auth: s.auth, bank: s.bank, market: createMarketService({ store: createMemoryMarketStore(s.market) }), trading, store: s.store },
+  });
+  const server = await new Promise((res) => { const x = app.listen(0, '127.0.0.1', () => res(x)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const a = client(base); const b = client(base);
+    assert.equal((await a('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', type: 'MARKET', quantity: 1 })).status, 401);
+    await a('POST', '/api/v1/auth/register', { username: 'Alice', email: 'a@t.com', password: 'password123' });
+    await b('POST', '/api/v1/auth/register', { username: 'Bob', email: 'b@t.com', password: 'password123' });
+
+    const ob = await a('GET', '/api/v1/market/stocks/LMNT/orderbook');
+    assert.equal(ob.json.data.asks[0].price, '25050.00');
+    const o = await a('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', type: 'MARKET', quantity: '5' }, { 'idempotency-key': 'http-order-0001' });
+    assert.equal(o.status, 201);
+    assert.equal(o.json.data.order.status, 'FILLED');
+    const again = await a('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', type: 'MARKET', quantity: '5' }, { 'idempotency-key': 'http-order-0001' });
+    assert.equal(again.status, 200);
+    assert.equal(again.json.data.replayed, true);
+
+    const pf = await a('GET', '/api/v1/portfolio');
+    assert.equal(pf.json.data.holdings[0].quantity, '5');
+    assert.equal((await a('GET', '/api/v1/portfolio/transactions')).json.data.total, 1);
+
+    const lim = await a('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', type: 'LIMIT', quantity: '2', limitPrice: '25000' });
+    assert.equal(lim.json.data.order.status, 'OPEN');
+    assert.equal((await b('POST', `/api/v1/market/orders/${lim.json.data.order.id}/cancel`, {})).status, 404); // 남의 주문
+    const open = await a('GET', '/api/v1/market/orders?status=open');
+    assert.equal(open.json.data.total, 1);
+    const cancelled = await a('POST', `/api/v1/market/orders/${lim.json.data.order.id}/cancel`, {});
+    assert.equal(cancelled.json.data.order.status, 'CANCELLED');
+
+    assert.equal((await a('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', type: 'LIMIT', quantity: '1', limitPrice: '25005' })).status, 400);
+    assert.equal((await a('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'SELL', type: 'MARKET', quantity: '999' })).status, 422);
+    assert.equal((await a('GET', '/api/v1/market/stocks/LMNT/chart?range=1h')).json.data.candles.length, 1);
+    assert.equal((await a('GET', '/api/v1/market/stocks/LMNT/executions')).json.data.items.length, 1);
+    assert.equal((await a('GET', '/api/v1/market/stocks/NOPE/orderbook')).status, 404);
+  } finally { await new Promise((res) => server.close(res)); }
+});

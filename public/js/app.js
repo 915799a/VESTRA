@@ -9,6 +9,7 @@ import { transactionsPage } from './pages/transactions.js';
 import { statusPage } from './pages/status.js';
 import { marketPage } from './pages/market.js';
 import { stockPage } from './pages/stock.js';
+import { portfolioPage } from './pages/portfolio.js';
 
 define('/login', { auth: false, render: loginPage });
 define('/register', { auth: false, render: registerPage });
@@ -17,12 +18,14 @@ define('/', { auth: true, render: homePage, nav: 'home' });
 define('/bank', { auth: true, render: bankPage, nav: 'bank' });
 define('/market', { auth: true, render: marketPage, nav: 'market' });
 define('/stock/:ticker', { auth: true, render: stockPage, nav: 'market' });
+define('/portfolio', { auth: true, render: portfolioPage, nav: 'pf' });
 define('/transactions', { auth: true, render: transactionsPage, nav: 'tx' });
 
 const NAV = [
   ['home', '/', '🏠', '홈'],
   ['bank', '/bank', '🏦', '은행'],
   ['market', '/market', '📈', '시장'],
+  ['pf', '/portfolio', '💼', '자산'],
   ['tx', '/transactions', '🧾', '내역'],
 ];
 

@@ -5,6 +5,7 @@ const { createHealthRouter } = require('./health');
 const { createAuthRouter } = require('./auth');
 const { createBankRouter } = require('./bank');
 const { createMarketRouter, createCompaniesRouter } = require('./market');
+const { createPortfolioRouter } = require('./trading');
 const { createRouteFactory, csrfGuard } = require('../http/adapter');
 const { AppError } = require('../utils/errors');
 
@@ -17,7 +18,7 @@ function createApiRouter({ config, logger, checkDb, services }) {
 
   if (!services) {
     // DB가 설정되지 않은 환경: 회원/은행 API는 사용할 수 없음을 명확히 알린다.
-    router.use(['/auth', '/bank', '/market', '/companies'], (req, res, next) => next(new AppError(503, 'SERVICE_UNAVAILABLE', '데이터베이스가 설정되지 않아 사용할 수 없습니다.')));
+    router.use(['/auth', '/bank', '/market', '/companies', '/portfolio'], (req, res, next) => next(new AppError(503, 'SERVICE_UNAVAILABLE', '데이터베이스가 설정되지 않아 사용할 수 없습니다.')));
     return router;
   }
   const route = createRouteFactory({ authenticate: services.auth.authenticate, config });
@@ -25,6 +26,7 @@ function createApiRouter({ config, logger, checkDb, services }) {
   router.use('/bank', createBankRouter({ route, services }));
   router.use('/market', createMarketRouter({ route, services }));
   router.use('/companies', createCompaniesRouter({ route, services }));
+  router.use('/portfolio', createPortfolioRouter({ route, services }));
   return router;
 }
 

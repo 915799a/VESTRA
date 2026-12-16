@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { Prisma } = require('@prisma/client');
 const { StoreConflictError, StoreNegativeBalanceError } = require('../utils/errors');
 const { formatCents, fromDecimal } = require('../utils/money');
@@ -32,6 +33,32 @@ function toAccount(row) {
   };
 }
 
+const OPEN_STATUSES = ['OPEN', 'PARTIALLY_FILLED'];
+
+function toListing(r) {
+  return {
+    id: r.id, companyId: r.companyId, ticker: r.company.ticker, companyName: r.company.companyName, status: r.status,
+    lastPriceCents: fromDecimal(r.lastPrice), previousCloseCents: fromDecimal(r.previousClose), referencePriceCents: fromDecimal(r.referencePrice),
+    volume: BigInt(r.volume), turnoverCents: fromDecimal(r.turnover),
+  };
+}
+function toOrder(r) {
+  return {
+    id: r.id, userId: r.userId, accountId: r.accountId, listingId: r.listingId, orderType: r.orderType, side: r.side,
+    quantity: BigInt(r.quantity), remainingQuantity: BigInt(r.remainingQuantity), filledQuantity: BigInt(r.filledQuantity),
+    filledNotionalCents: fromDecimal(r.filledNotional), limitPriceCents: r.limitPrice === null ? null : fromDecimal(r.limitPrice),
+    reservedCashCents: fromDecimal(r.reservedCash), status: r.status, idempotencyKey: r.idempotencyKey, createdAt: r.createdAt,
+  };
+}
+const toPosition = (r) => ({
+  userId: r.userId, listingId: r.listingId, quantity: BigInt(r.quantity), reservedQuantity: BigInt(r.reservedQuantity),
+  costBasisCents: fromDecimal(r.costBasis), realizedPnlCents: fromDecimal(r.realizedPnl),
+});
+const toExecution = (e) => ({
+  id: e.id, listingId: e.listingId, buyOrderId: e.buyOrderId, sellOrderId: e.sellOrderId, buyerUserId: e.buyerUserId, sellerUserId: e.sellerUserId,
+  priceCents: fromDecimal(e.price), quantity: BigInt(e.quantity), buyFeeCents: fromDecimal(e.buyFee), sellFeeCents: fromDecimal(e.sellFee), executedAt: e.executedAt,
+});
+
 /** Prisma(PostgreSQL) 저장소. client는 PrismaClient 또는 트랜잭션 클라이언트. */
 class PrismaStore {
   constructor(client) {
@@ -49,9 +76,9 @@ class PrismaStore {
   findUserByUsernameKey(k) { return this.c.user.findUnique({ where: { usernameKey: k } }); }
   findUserByEmail(e) { return this.c.user.findUnique({ where: { email: e } }); }
   findUserById(id) { return this.c.user.findUnique({ where: { id } }); }
-  async createUser({ username, usernameKey, email, passwordHash }) {
+  async createUser({ username, usernameKey, email, passwordHash, accountStatus }) {
     try {
-      return await this.c.user.create({ data: { username, usernameKey, email, passwordHash } });
+      return await this.c.user.create({ data: { username, usernameKey, email, passwordHash, ...(accountStatus ? { accountStatus } : {}) } });
     } catch (e) { throw mapUnique(e); }
   }
   async updatePasswordHash(id, passwordHash) { await this.c.user.update({ where: { id }, data: { passwordHash } }); }
@@ -201,6 +228,152 @@ class PrismaStore {
       where: { ledgerAccountId, createdAt: { lt: date } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
     return e && e.balanceAfter !== null ? fromDecimal(e.balanceAfter) : null;
+  }
+
+
+  // ================= PHASE 3: 거래 =================
+  async getListingById(id) {
+    const r = await this.c.stockListing.findUnique({ where: { id }, include: { company: true } });
+    return r ? toListing(r) : null;
+  }
+  async getListingByTicker(ticker) {
+    const r = await this.c.stockListing.findFirst({ where: { company: { ticker } }, include: { company: true } });
+    return r ? toListing(r) : null;
+  }
+  async listActiveListings() {
+    const rows = await this.c.stockListing.findMany({ where: { status: { not: 'DELISTED' } }, include: { company: true } });
+    return rows.map(toListing);
+  }
+  /** 종목 행 잠금: 같은 종목의 주문 처리를 한 줄로 세운다 */
+  async lockListing(id) {
+    await this.c.$queryRaw(Prisma.sql`SELECT id FROM stock_listings WHERE id = ${id}::uuid FOR UPDATE`);
+    return this.getListingById(id);
+  }
+  async updateListing(id, p) {
+    const data = {};
+    if (p.lastPriceCents !== undefined) data.lastPrice = formatCents(p.lastPriceCents);
+    if (p.referencePriceCents !== undefined) data.referencePrice = formatCents(p.referencePriceCents);
+    if (Object.keys(data).length) await this.c.stockListing.update({ where: { id }, data });
+    if (p.volumeDelta || p.turnoverDeltaCents) {
+      await this.c.$executeRaw(Prisma.sql`UPDATE stock_listings SET volume = volume + ${(p.volumeDelta || 0n).toString()}::bigint,
+        turnover = turnover + ${formatCents(p.turnoverDeltaCents || 0n)}::numeric WHERE id = ${id}::uuid`);
+    }
+  }
+  /** 가용/예약 잔액을 DB에서 원자적으로 증감 (음수가 되면 CHECK 제약으로 거절) */
+  async adjustBalances(id, { availableDelta = 0n, reservedDelta = 0n }) {
+    try {
+      const rows = await this.c.$queryRaw(Prisma.sql`
+        UPDATE bank_accounts SET available_balance = available_balance + ${formatCents(availableDelta)}::numeric,
+          reserved_balance = reserved_balance + ${formatCents(reservedDelta)}::numeric
+        WHERE id = ${id}::uuid RETURNING available_balance, reserved_balance`);
+      return { availableCents: fromDecimal(rows[0].available_balance), reservedCents: fromDecimal(rows[0].reserved_balance) };
+    } catch (e) {
+      if ((e && e.meta && e.meta.code === '23514') || /bank_accounts_(available|reserved)_nonneg|23514/.test(String(e && e.message))) throw new StoreNegativeBalanceError();
+      throw e;
+    }
+  }
+  async getMarketMaker() {
+    const u = await this.c.user.findFirst({ where: { accountStatus: 'SYSTEM' }, orderBy: { createdAt: 'asc' } });
+    if (!u) return null;
+    const a = await this.c.bankAccount.findFirst({ where: { userId: u.id }, include: { user: true }, orderBy: { createdAt: 'asc' } });
+    return a ? { user: { id: u.id, username: u.username }, account: toAccount(a) } : null;
+  }
+
+  async insertOrder(o) {
+    try {
+      const r = await this.c.stockOrder.create({
+        data: {
+          userId: o.userId, accountId: o.accountId, listingId: o.listingId, orderType: o.orderType, side: o.side,
+          quantity: o.quantity, remainingQuantity: o.remainingQuantity, limitPrice: o.limitPriceCents === null || o.limitPriceCents === undefined ? null : formatCents(o.limitPriceCents),
+          reservedCash: formatCents(o.reservedCashCents || 0n), status: o.status, idempotencyKey: o.idempotencyKey || null, createdAt: new Date(),
+        },
+      });
+      return toOrder(r);
+    } catch (e) { throw mapUnique(e); }
+  }
+  async updateOrder(id, p) {
+    const data = {};
+    if (p.remainingQuantity !== undefined) data.remainingQuantity = p.remainingQuantity;
+    if (p.filledQuantity !== undefined) data.filledQuantity = p.filledQuantity;
+    if (p.filledNotionalCents !== undefined) data.filledNotional = formatCents(p.filledNotionalCents);
+    if (p.reservedCashCents !== undefined) data.reservedCash = formatCents(p.reservedCashCents);
+    if (p.status !== undefined) data.status = p.status;
+    await this.c.stockOrder.update({ where: { id }, data });
+  }
+  async getOrder(id) { const r = await this.c.stockOrder.findUnique({ where: { id } }); return r ? toOrder(r) : null; }
+  async findOrderByIdempotencyKey(key) { const r = await this.c.stockOrder.findUnique({ where: { idempotencyKey: key } }); return r ? toOrder(r) : null; }
+  countOpenOrders(userId) { return this.c.stockOrder.count({ where: { userId, status: { in: OPEN_STATUSES } } }); }
+  async listOpenOrders({ listingId, side, limit }) {
+    const dir = side === 'BUY' ? 'desc' : 'asc';
+    const rows = await this.c.stockOrder.findMany({
+      where: { listingId, side, orderType: 'LIMIT', status: { in: OPEN_STATUSES }, remainingQuantity: { gt: 0n } },
+      orderBy: [{ limitPrice: dir }, { createdAt: 'asc' }, { id: 'asc' }], take: limit,
+    });
+    return rows.map(toOrder);
+  }
+  async listOpenOrdersForUser({ listingId, userId }) {
+    return (await this.c.stockOrder.findMany({ where: { listingId, userId, status: { in: OPEN_STATUSES } } })).map(toOrder);
+  }
+  async listUserOrders({ userId, statuses, listingId, offset, limit }) {
+    const where = { userId, ...(statuses ? { status: { in: statuses } } : {}), ...(listingId ? { listingId } : {}) };
+    const [total, rows] = await Promise.all([
+      this.c.stockOrder.count({ where }),
+      this.c.stockOrder.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: offset, take: limit }),
+    ]);
+    return { total, rows: rows.map(toOrder) };
+  }
+
+  async getPosition(userId, listingId) {
+    const r = await this.c.stockPosition.findUnique({ where: { userId_listingId: { userId, listingId } } });
+    return r ? toPosition(r) : null;
+  }
+  async savePosition(p) {
+    const data = { quantity: p.quantity, reservedQuantity: p.reservedQuantity, costBasis: formatCents(p.costBasisCents), realizedPnl: formatCents(p.realizedPnlCents) };
+    await this.c.stockPosition.upsert({
+      where: { userId_listingId: { userId: p.userId, listingId: p.listingId } },
+      create: { userId: p.userId, listingId: p.listingId, ...data }, update: data,
+    });
+  }
+  async listPositions(userId) { return (await this.c.stockPosition.findMany({ where: { userId } })).map(toPosition); }
+
+  async insertExecution(e) {
+    await this.c.stockExecution.create({
+      data: {
+        listingId: e.listingId, buyOrderId: e.buyOrderId, sellOrderId: e.sellOrderId, buyerUserId: e.buyerUserId, sellerUserId: e.sellerUserId,
+        price: formatCents(e.priceCents), quantity: e.quantity, buyFee: formatCents(e.buyFeeCents), sellFee: formatCents(e.sellFeeCents),
+        ledgerTransactionId: e.ledgerTransactionId, executedAt: e.executedAt,
+      },
+    });
+  }
+  async listExecutions({ listingId, limit }) {
+    return (await this.c.stockExecution.findMany({ where: { listingId }, orderBy: [{ executedAt: 'desc' }, { id: 'desc' }], take: limit })).map(toExecution);
+  }
+  async listUserExecutions({ userId, offset, limit }) {
+    const where = { OR: [{ buyerUserId: userId }, { sellerUserId: userId }] };
+    const [total, rows] = await Promise.all([
+      this.c.stockExecution.count({ where }),
+      this.c.stockExecution.findMany({ where, orderBy: [{ executedAt: 'desc' }, { id: 'desc' }], skip: offset, take: limit }),
+    ]);
+    return { total, rows: rows.map(toExecution) };
+  }
+  /** 1분봉: 같은 분의 체결을 하나의 캔들로 합친다 (원자적 upsert) */
+  async recordCandle(listingId, at, priceCents, qty, turnoverCents) {
+    const bucket = new Date(Math.floor(at.getTime() / 60000) * 60000).toISOString();
+    const p = formatCents(priceCents);
+    await this.c.$executeRaw(Prisma.sql`
+      INSERT INTO price_candles (id, listing_id, bucket_start, open, high, low, close, volume, turnover)
+      VALUES (${crypto.randomUUID()}::uuid, ${listingId}::uuid, ${bucket}::timestamp, ${p}::numeric, ${p}::numeric, ${p}::numeric, ${p}::numeric,
+              ${qty.toString()}::bigint, ${formatCents(turnoverCents)}::numeric)
+      ON CONFLICT (listing_id, bucket_start) DO UPDATE SET
+        high = GREATEST(price_candles.high, EXCLUDED.high), low = LEAST(price_candles.low, EXCLUDED.low), close = EXCLUDED.close,
+        volume = price_candles.volume + EXCLUDED.volume, turnover = price_candles.turnover + EXCLUDED.turnover`);
+  }
+  async listCandles(listingId, from) {
+    const rows = await this.c.priceCandle.findMany({ where: { listingId, bucketStart: { gte: from } }, orderBy: { bucketStart: 'asc' } });
+    return rows.map((c) => ({
+      listingId, bucketStart: c.bucketStart, openCents: fromDecimal(c.open), highCents: fromDecimal(c.high), lowCents: fromDecimal(c.low),
+      closeCents: fromDecimal(c.close), volume: BigInt(c.volume), turnoverCents: fromDecimal(c.turnover),
+    }));
   }
 
   /** 원장 검증: 거래별 차변=대변, 계좌 잔액 캐시=원장 합계 */

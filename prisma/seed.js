@@ -30,7 +30,7 @@ async function main() {
       await tx.stockListing.createMany({
         data: m.listings.map((l) => ({
           id: l.id, companyId: l.companyId, exchangeId: l.exchangeId, status: l.status, listedAt: l.listedAt,
-          lastPrice: dec(l.lastPriceCents), previousClose: dec(l.previousCloseCents),
+          lastPrice: dec(l.lastPriceCents), previousClose: dec(l.previousCloseCents), referencePrice: dec(l.referencePriceCents),
         })),
       });
       const listed = await tx.stockListing.count({ where: { status: 'LISTED' } });

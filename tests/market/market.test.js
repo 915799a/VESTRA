@@ -54,7 +54,7 @@ test('검색(종목명/코드, 대소문자 무시)과 업종 필터, 정렬', a
 test('잘못된 조회 조건은 거절', async () => {
   const { market } = make();
   await assert.rejects(() => market.listStocks({ industry: 'NOPE' }), { code: 'VALIDATION_ERROR' });
-  await assert.rejects(() => market.listStocks({ sort: 'volume' }), { code: 'VALIDATION_ERROR' });
+  await assert.rejects(() => market.listStocks({ sort: 'bogus' }), { code: 'VALIDATION_ERROR' });
   await assert.rejects(() => market.listStocks({ order: 'sideways' }), { code: 'VALIDATION_ERROR' });
   await assert.rejects(() => market.listStocks({ q: 'x'.repeat(31) }), { code: 'VALIDATION_ERROR' });
 });

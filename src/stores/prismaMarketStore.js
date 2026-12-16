@@ -30,6 +30,7 @@ function toCompany(r) {
       ? {
         status: r.listing.status, listedAt: r.listing.listedAt, delistedAt: r.listing.delistedAt,
         lastPriceCents: fromDecimal(r.listing.lastPrice), previousCloseCents: fromDecimal(r.listing.previousClose),
+        volume: BigInt(r.listing.volume), turnoverCents: fromDecimal(r.listing.turnover),
       }
       : null,
   };

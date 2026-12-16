@@ -15,7 +15,7 @@ function createMemoryMarketStore(m = buildInitialMarket()) {
       industry: { id: c.industryId, code: ind.get(c.industryId).code, name: ind.get(c.industryId).name },
       country: { id: c.countryId, code: cty.get(c.countryId).code, name: cty.get(c.countryId).name },
       ceo: c.ceoId ? { name: per.get(c.ceoId).name, since: ex ? ex.startDate : null } : null,
-      listing: l ? { status: l.status, listedAt: l.listedAt, delistedAt: null, lastPriceCents: l.lastPriceCents, previousCloseCents: l.previousCloseCents } : null,
+      listing: l ? { status: l.status, listedAt: l.listedAt, delistedAt: null, lastPriceCents: l.lastPriceCents, previousCloseCents: l.previousCloseCents, volume: l.volume || 0n, turnoverCents: l.turnoverCents || 0n } : null,
     };
   };
   return {

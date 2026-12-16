@@ -9,8 +9,11 @@ function str(v) {
   return typeof v === 'string' ? v : '';
 }
 
+const RESERVED = ['vex_mm', 'vestra', 'admin', 'system', 'root', 'treasury'];
+
 function validateUsername(v) {
   const s = str(v).trim();
+  if (RESERVED.includes(s.toLowerCase())) throw validation('사용할 수 없는 닉네임입니다.');
   if (!USERNAME_RE.test(s)) throw validation('닉네임은 3~20자의 한글, 영문, 숫자, 밑줄(_)만 사용할 수 있습니다.');
   return s;
 }

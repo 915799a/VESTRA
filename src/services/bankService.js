@@ -11,7 +11,7 @@ const {
   isAccountNumber, normalizeAccountNumber, formatAccountNumber, maskAccountNumber,
 } = require('./accountNumber');
 
-const TYPES = ['GRANT', 'DEPOSIT', 'WITHDRAWAL', 'TRANSFER'];
+const TYPES = ['GRANT', 'DEPOSIT', 'WITHDRAWAL', 'TRANSFER', 'TRADE'];
 const MAX_STATEMENT_ROWS = 1000;
 
 function createBankService({ store }) {
@@ -183,7 +183,8 @@ function createBankService({ store }) {
 
   function historyItem(row) {
     const out = row.debitCents > 0n;
-    const fee = out ? row.tx.feeCents : 0n;
+    // 주식 체결은 내가 낸 수수료만 보여준다 (매수: 지불액-체결대금, 매도: 체결대금-수령액)
+    const fee = row.tx.type === 'TRADE' ? (out ? row.debitCents - row.tx.amountCents : row.tx.amountCents - row.creditCents) : (out ? row.tx.feeCents : 0n);
     return {
       id: row.entryId,
       transactionId: row.tx.id,

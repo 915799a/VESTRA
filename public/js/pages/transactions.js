@@ -4,10 +4,13 @@ import { get } from '../api.js';
 const TYPE_LABEL = { GRANT: '가입 지급금', DEPOSIT: '입금', WITHDRAWAL: '출금', TRANSFER: '송금' };
 
 export function txRow(it) {
-  const title = it.type === 'TRANSFER'
+  const title = it.type === 'TRADE'
+    ? `주식 ${it.direction === 'OUT' ? '매수' : '매도'}`
+    : it.type === 'TRANSFER'
     ? (it.direction === 'OUT' ? `${it.counterparty}님에게 송금` : `${it.counterparty}님이 송금`)
     : TYPE_LABEL[it.type] || it.type;
-  const sub = [fmtDate(it.createdAt), it.memo].filter(Boolean).join(' · ');
+  const detail = it.type === 'TRADE' ? it.description.replace(/^체결 /, '') : it.memo;
+  const sub = [fmtDate(it.createdAt), detail].filter(Boolean).join(' · ');
   const fee = it.direction === 'OUT' && it.fee !== '0.00' ? ` (수수료 ${vl(it.fee)})` : '';
   return el('li', { class: 'txitem' },
     el('div', {}, el('div', { class: 't1' }, title), el('div', { class: 't2' }, sub + fee)),
@@ -16,7 +19,7 @@ export function txRow(it) {
 }
 
 export function transactionsPage(root, ctx) {
-  const FILTERS = [['', '전체'], ['TRANSFER', '송금'], ['GRANT', '지급']];
+  const FILTERS = [['', '전체'], ['TRANSFER', '송금'], ['TRADE', '주식'], ['GRANT', '지급']];
   let type = '';
   let page = 1;
   const list = el('ul', { class: 'txlist' });

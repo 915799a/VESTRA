@@ -116,3 +116,29 @@ test('시장 컨트롤러: 인증 필요, 배열 쿼리 무시, 결과 전달', 
   const sum = await call(route(mc.summary), fakeReq({ cookie }));
   assert.equal(sum.res.body.data.listedCount, 55);
 });
+
+test('거래 컨트롤러: 인증 필요, 주문/취소/포트폴리오 흐름(Express 없이)', async () => {
+  const { createTradingController } = require('../../src/controllers/tradingController');
+  const s = setup({ withMarket: true });
+  await s.trading.bootstrap();
+  const route = createRouteFactory({ authenticate: s.auth.authenticate, config: { isProduction: false } });
+  const tc = createTradingController({ trading: s.trading });
+  const reg = await call(route(createAuthController({ auth: s.auth, bank: s.bank }).register, { auth: false }),
+    fakeReq({ method: 'POST', body: { username: 'Alice', email: 'a@t.com', password: 'password123' } }));
+  const cookie = `${COOKIE_NAME}=${reg.res.cookies[COOKIE_NAME].v}`;
+
+  assert.equal((await call(route(tc.portfolio), fakeReq({}))).err.statusCode, 401);
+  const o = await call(route(tc.placeOrder), fakeReq({ method: 'POST', cookie, body: { ticker: 'LMNT', side: 'BUY', type: 'MARKET', quantity: 3 }, headers: { 'idempotency-key': 'ctrl-key-0001' } }));
+  assert.equal(o.res.statusCode, 201);
+  const o2 = await call(route(tc.placeOrder), fakeReq({ method: 'POST', cookie, body: { ticker: 'LMNT', side: 'BUY', type: 'MARKET', quantity: 3 }, headers: { 'idempotency-key': 'ctrl-key-0001' } }));
+  assert.equal(o2.res.statusCode, 200);
+  const pf = await call(route(tc.portfolio), fakeReq({ cookie }));
+  assert.equal(pf.res.body.data.holdings[0].quantity, '3');
+  const ob = await call(route(tc.orderbook), fakeReq({ cookie, params: { ticker: 'lmnt' } }));
+  assert.equal(ob.res.body.data.bids.length, 5);
+  const bad = await call(route(tc.placeOrder), fakeReq({ method: 'POST', cookie, body: { ticker: 'LMNT', side: 'BUY', type: 'LIMIT', quantity: '1', limitPrice: '1' } }));
+  assert.equal(bad.err.code, 'PRICE_OUT_OF_BAND');
+  const lim = await call(route(tc.placeOrder), fakeReq({ method: 'POST', cookie, body: { ticker: 'LMNT', side: 'BUY', type: 'LIMIT', quantity: '1', limitPrice: '25000' } }));
+  const c = await call(route(tc.cancelOrder), fakeReq({ method: 'POST', cookie, params: { id: lim.res.body.data.order.id } }));
+  assert.equal(c.res.body.data.order.status, 'CANCELLED');
+});

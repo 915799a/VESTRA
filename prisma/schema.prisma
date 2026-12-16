@@ -261,10 +261,100 @@ model StockListing {
   delistedAt    DateTime? @map("delisted_at")
   lastPrice     Decimal   @map("last_price") @db.Decimal(20, 2)
   previousClose Decimal   @map("previous_close") @db.Decimal(20, 2)
+  referencePrice Decimal  @map("reference_price") @db.Decimal(20, 2)
+  volume        BigInt    @default(0)
+  turnover      Decimal   @default(0) @db.Decimal(28, 2)
 
-  company  Company  @relation(fields: [companyId], references: [id])
-  exchange Exchange @relation(fields: [exchangeId], references: [id])
+  company    Company         @relation(fields: [companyId], references: [id])
+  exchange   Exchange        @relation(fields: [exchangeId], references: [id])
+  orders     StockOrder[]
+  positions  StockPosition[]
+  executions StockExecution[]
+  candles    PriceCandle[]
 
   @@index([status])
   @@map("stock_listings")
+}
+
+// ===================== PHASE 3: 주문·체결·포트폴리오 =====================
+
+model StockOrder {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  accountId         String   @map("account_id") @db.Uuid
+  listingId         String   @map("listing_id") @db.Uuid
+  orderType         String   @map("order_type")
+  side              String
+  quantity          BigInt
+  remainingQuantity BigInt   @map("remaining_quantity")
+  filledQuantity    BigInt   @default(0) @map("filled_quantity")
+  filledNotional    Decimal  @default(0) @map("filled_notional") @db.Decimal(28, 2)
+  limitPrice        Decimal? @map("limit_price") @db.Decimal(20, 2)
+  reservedCash      Decimal  @default(0) @map("reserved_cash") @db.Decimal(28, 2)
+  status            String
+  idempotencyKey    String?  @unique @map("idempotency_key")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+  expiresAt         DateTime? @map("expires_at")
+
+  listing StockListing @relation(fields: [listingId], references: [id])
+
+  @@index([listingId, side, status])
+  @@index([userId, status])
+  @@map("stock_orders")
+}
+
+model StockPosition {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  listingId        String   @map("listing_id") @db.Uuid
+  quantity         BigInt   @default(0)
+  reservedQuantity BigInt   @default(0) @map("reserved_quantity")
+  costBasis        Decimal  @default(0) @map("cost_basis") @db.Decimal(28, 2)
+  realizedPnl      Decimal  @default(0) @map("realized_pnl") @db.Decimal(28, 2)
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  listing StockListing @relation(fields: [listingId], references: [id])
+
+  @@unique([userId, listingId])
+  @@map("stock_positions")
+}
+
+model StockExecution {
+  id                  String   @id @default(uuid()) @db.Uuid
+  listingId           String   @map("listing_id") @db.Uuid
+  buyOrderId          String   @map("buy_order_id") @db.Uuid
+  sellOrderId         String   @map("sell_order_id") @db.Uuid
+  buyerUserId         String   @map("buyer_user_id") @db.Uuid
+  sellerUserId        String   @map("seller_user_id") @db.Uuid
+  price               Decimal  @db.Decimal(20, 2)
+  quantity            BigInt
+  buyFee              Decimal  @default(0) @map("buy_fee") @db.Decimal(20, 2)
+  sellFee             Decimal  @default(0) @map("sell_fee") @db.Decimal(20, 2)
+  ledgerTransactionId String?  @map("ledger_transaction_id") @db.Uuid
+  executedAt          DateTime @map("executed_at")
+
+  listing StockListing @relation(fields: [listingId], references: [id])
+
+  @@index([listingId, executedAt])
+  @@index([buyerUserId, executedAt])
+  @@index([sellerUserId, executedAt])
+  @@map("stock_executions")
+}
+
+model PriceCandle {
+  id          String   @id @default(uuid()) @db.Uuid
+  listingId   String   @map("listing_id") @db.Uuid
+  bucketStart DateTime @map("bucket_start")
+  open        Decimal  @db.Decimal(20, 2)
+  high        Decimal  @db.Decimal(20, 2)
+  low         Decimal  @db.Decimal(20, 2)
+  close       Decimal  @db.Decimal(20, 2)
+  volume      BigInt   @default(0)
+  turnover    Decimal  @default(0) @db.Decimal(28, 2)
+
+  listing StockListing @relation(fields: [listingId], references: [id])
+
+  @@unique([listingId, bucketStart])
+  @@map("price_candles")
 }

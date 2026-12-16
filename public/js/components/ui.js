@@ -125,3 +125,15 @@ export function changeInfo(change, rate) {
 
 export const FIN_STATUS = { GROWTH: '성장', STABLE: '안정', STAGNANT: '정체', CRISIS: '위기', RESTRUCTURING: '구조조정', BANKRUPTCY_RISK: '파산 위험' };
 export const LISTING_STATUS = { LISTED: '거래 중', HALTED: '거래 정지', DELISTED: '상장 폐지', PENDING: '상장 대기' };
+
+/** 손익 표시: ▲ +1,250.00 (+5.00%) / ▼ -1,250.00 (-5.00%) / – 0.00 */
+export function pnlInfo(value, rate) {
+  const n = Number(value);
+  const dir = n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
+  const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '–';
+  const sign = dir === 'up' ? '+' : '';
+  const r = rate === null || rate === undefined ? '' : ` (${sign}${rate}%)`;
+  return { dir, text: `${arrow} ${sign}${vl(value)}${r}` };
+}
+export const ORDER_STATUS = { PENDING: '접수 대기', OPEN: '미체결', PARTIALLY_FILLED: '일부 체결', FILLED: '체결 완료', CANCELLED: '취소', REJECTED: '거절', EXPIRED: '만료' };
+export const intStr = (s) => String(s).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
