@@ -1,27 +1,68 @@
+
 name: unpack-vestra-zip
+
 on:
   push:
     paths:
       - '*.zip'
   workflow_dispatch:
+
 permissions:
   contents: write
+
+concurrency:
+  group: vestra-unpack-main
+  cancel-in-progress: false
+
 jobs:
   unpack:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
       - name: Unpack
+        shell: bash
         run: |
+          set -euo pipefail
           shopt -s nullglob
           zips=(*.zip)
-          if [ ${#zips[@]} -eq 0 ]; then echo "zip 없음"; exit 0; fi
+
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "처리할 ZIP이 없습니다."
+            exit 0
+          fi
+
           for z in "${zips[@]}"; do
+            unzip -tq "$z"
             unzip -oq "$z"
             rm -- "$z"
           done
+
           git config user.name "vestra-bot"
           git config user.email "vestra-bot@users.noreply.github.com"
           git add -A
-          git commit -m "chore: VESTRA 업로드 압축 해제" || echo "변경 없음"
-          git push
+
+          if git diff --cached --quiet; then
+            echo "변경사항 없음"
+            exit 0
+          fi
+
+          git commit -m "chore: VESTRA 업로드 압축 해제"
+
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git rebase origin/main
+
+            if git push origin HEAD:main; then
+              echo "업로드 완료"
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          echo "Push 실패. 원격 변경사항을 보존하고 종료합니다."
+          exit 1
