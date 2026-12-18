@@ -22,7 +22,7 @@ export async function api(method, path, { body, idempotencyKey, query } = {}) {
   try { json = await res.json(); } catch { /* 본문 없음 */ }
   if (!res.ok || !json || json.success === false) {
     const err = json && json.error ? json.error : {};
-    if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
+    if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register') && !path.startsWith('/admin/login')) {
       window.dispatchEvent(new CustomEvent('vestra:unauthorized'));
     }
     throw new ApiError(res.status, err.code || 'ERROR', err.message || `요청에 실패했습니다. (${res.status})`);

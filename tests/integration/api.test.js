@@ -18,7 +18,7 @@ async function withApp(fn) {
   const s = setup();
   const app = createApp({
     config: loadEnv({ NODE_ENV: 'test' }), logger: createLogger('error'),
-    checkDb: async () => ({ status: 'up' }), services: { auth: s.auth, bank: s.bank, market: createMarketService({ store: createMemoryMarketStore() }), store: s.store },
+    checkDb: async () => ({ status: 'up' }), services: { auth: s.auth, bank: s.bank, market: createMarketService({ store: createMemoryMarketStore() }), world: s.world, admin: s.admin, store: s.store },
   });
   const server = await new Promise((res) => { const x = app.listen(0, '127.0.0.1', () => res(x)); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -123,7 +123,7 @@ test('HTTP 주식 거래: 주문 → 체결 → 호가창 → 포트폴리오 �
   await trading.bootstrap();
   const app = createApp({
     config: loadEnv({ NODE_ENV: 'test' }), logger: createLogger('error'), checkDb: async () => ({ status: 'up' }),
-    services: { auth: s.auth, bank: s.bank, market: createMarketService({ store: createMemoryMarketStore(s.market) }), trading, store: s.store },
+    services: { auth: s.auth, bank: s.bank, market: createMarketService({ store: createMemoryMarketStore(s.market) }), trading, world: s.world, admin: s.admin, store: s.store },
   });
   const server = await new Promise((res) => { const x = app.listen(0, '127.0.0.1', () => res(x)); });
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -159,5 +159,58 @@ test('HTTP 주식 거래: 주문 → 체결 → 호가창 → 포트폴리오 �
     assert.equal((await a('GET', '/api/v1/market/stocks/LMNT/chart?range=1h')).json.data.candles.length, 1);
     assert.equal((await a('GET', '/api/v1/market/stocks/LMNT/executions')).json.data.items.length, 1);
     assert.equal((await a('GET', '/api/v1/market/stocks/NOPE/orderbook')).status, 404);
+  } finally { await new Promise((res) => server.close(res)); }
+});
+
+test('HTTP 관리자: /admin 화면, 별도 로그인, 일시정지 중에는 쓰기 503(읽기·로그인·관리자는 허용), 초기화', { skip }, async () => {
+  const { createApp } = require('../../src/app');
+  const s = setup({ withMarket: true });
+  await s.trading.bootstrap();
+  await s.admin.bootstrap({ initialPassword: 'first-password-123' });
+  const app = createApp({
+    config: loadEnv({ NODE_ENV: 'test' }), logger: createLogger('error'), checkDb: async () => ({ status: 'up' }),
+    services: { auth: s.auth, bank: s.bank, market: createMarketService({ store: createMemoryMarketStore(s.market) }), trading: s.trading, world: s.world, admin: s.admin, store: s.store },
+  });
+  const server = await new Promise((res) => { const x = app.listen(0, '127.0.0.1', () => res(x)); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const user = client(base);
+    const adm = (() => { let cookie = ''; return async (method, path, body) => {
+      const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+      return { status: r.status, json: await r.json().catch(() => null), setCookie: sc };
+    }; })();
+
+    const page = await fetch(`${base}/admin`);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /VESTRA 관리자/);
+    assert.equal((await adm('GET', '/api/v1/admin/dashboard')).status, 401);
+
+    const login = await adm('POST', '/api/v1/admin/login', { username: 'admin', password: 'first-password-123' });
+    assert.equal(login.status, 200);
+    assert.match(login.setCookie, /vestra_admin=/);
+    assert.match(login.setCookie, /HttpOnly/i);
+    assert.match(login.setCookie, /SameSite=Strict/i);
+    assert.equal((await adm('GET', '/api/v1/admin/dashboard')).json.error.code, 'PASSWORD_CHANGE_REQUIRED');
+    assert.equal((await adm('POST', '/api/v1/admin/change-password', { currentPassword: 'first-password-123', newPassword: 'second-password-456' })).status, 200);
+
+    await user('POST', '/api/v1/auth/register', { username: 'Alice', email: 'a@t.com', password: 'password123' });
+    assert.equal((await user('GET', '/api/v1/world')).json.data.paused, false);
+    assert.equal((await user('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', quantity: '1' })).status, 201);
+
+    assert.equal((await adm('POST', '/api/v1/admin/world/pause')).status, 200);
+    assert.equal((await user('GET', '/api/v1/world')).json.data.paused, true);
+    const blocked = await user('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', quantity: '1' });
+    assert.equal(blocked.status, 503);
+    assert.equal(blocked.json.error.code, 'SERVER_PAUSED');
+    assert.equal((await user('POST', '/api/v1/bank/transfer', { toUsername: 'x', amount: '1' })).status, 503);
+    assert.equal((await user('GET', '/api/v1/portfolio')).status, 200); // 읽기는 된다
+    assert.equal((await user('POST', '/api/v1/auth/login', { identifier: 'alice', password: 'password123' })).status, 200); // 로그인은 된다
+    assert.equal((await adm('POST', '/api/v1/admin/reset', { confirm: '초기화' })).status, 200);
+    assert.equal((await user('GET', '/api/v1/auth/me')).status, 401); // 초기화로 사용자 세션도 사라짐
+
+    assert.equal((await adm('POST', '/api/v1/admin/world/resume')).status, 200);
+    assert.equal((await user('POST', '/api/v1/auth/register', { username: 'Alice', email: 'a@t.com', password: 'password123' })).status, 201);
+    assert.equal((await user('POST', '/api/v1/market/orders', { ticker: 'LMNT', side: 'BUY', quantity: '2' })).status, 201);
   } finally { await new Promise((res) => server.close(res)); }
 });

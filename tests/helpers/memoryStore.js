@@ -7,7 +7,7 @@ function createMemoryStore({ now = () => new Date(), settings = {}, market = nul
   let state;
   const fresh = () => ({
     users: [], sessions: [], bankAccounts: [], ledgerAccounts: [], ledgerTx: [], entries: [], transfers: [], settings: { ...settings }, seq: 0,
-    listings: [], orders: [], positions: [], executions: [], candles: [],
+    listings: [], orders: [], positions: [], executions: [], candles: [], admins: [], adminSessions: [], auditLogs: [],
   });
   state = fresh();
   if (market) {
@@ -33,6 +33,7 @@ function createMemoryStore({ now = () => new Date(), settings = {}, market = nul
     transfers: s.transfers.map((x) => ({ ...x })), settings: { ...s.settings },
     listings: s.listings.map((x) => ({ ...x })), orders: s.orders.map((x) => ({ ...x })), positions: s.positions.map((x) => ({ ...x })),
     executions: s.executions.map((x) => ({ ...x })), candles: s.candles.map((x) => ({ ...x })),
+    admins: s.admins.map((x) => ({ ...x })), adminSessions: s.adminSessions.map((x) => ({ ...x })), auditLogs: s.auditLogs.map((x) => ({ ...x })),
   });
 
   const view = {
@@ -162,6 +163,7 @@ function createMemoryStore({ now = () => new Date(), settings = {}, market = nul
       const l = state.listings.find((x) => x.id === id);
       if (p.lastPriceCents !== undefined) l.lastPriceCents = p.lastPriceCents;
       if (p.referencePriceCents !== undefined) l.referencePriceCents = p.referencePriceCents;
+      if (p.status !== undefined) l.status = p.status;
       if (p.volumeDelta) l.volume += p.volumeDelta;
       if (p.turnoverDeltaCents) l.turnoverCents += p.turnoverDeltaCents;
     },
@@ -238,6 +240,70 @@ function createMemoryStore({ now = () => new Date(), settings = {}, market = nul
     },
     listCandles: async (listingId, from) => state.candles.filter((c) => c.listingId === listingId && c.bucketStart >= from)
       .sort((a, b) => a.bucketStart - b.bucketStart).map((c) => ({ ...c })),
+
+
+    // ---------------- PHASE 3.5: 관리자 ----------------
+    findAdminByUsername: async (u) => { const a = state.admins.find((x) => x.username === u); return a ? { ...a } : null; },
+    findAdminById: async (id) => { const a = state.admins.find((x) => x.id === id); return a ? { ...a } : null; },
+    countAdmins: async () => state.admins.length,
+    createAdmin: async ({ username, passwordHash, mustChangePassword = true }) => {
+      if (state.admins.some((a) => a.username === username)) throw new StoreConflictError('admin_username');
+      const a = { id: crypto.randomUUID(), username, passwordHash, mustChangePassword, status: 'ACTIVE', lastLoginAt: null, createdAt: now() };
+      state.admins.push(a);
+      return { ...a };
+    },
+    updateAdminPassword: async (id, h, must) => { const a = state.admins.find((x) => x.id === id); a.passwordHash = h; a.mustChangePassword = must; },
+    touchAdminLogin: async (id, at) => { state.admins.find((x) => x.id === id).lastLoginAt = at; },
+    createAdminSession: async ({ adminId, tokenHash, expiresAt }) => { state.adminSessions.push({ id: crypto.randomUUID(), adminId, tokenHash, expiresAt }); },
+    findAdminSessionByTokenHash: async (h) => {
+      const s = state.adminSessions.find((x) => x.tokenHash === h);
+      return s ? { ...s, admin: { ...state.admins.find((a) => a.id === s.adminId) } } : null;
+    },
+    deleteAdminSessionByTokenHash: async (h) => { state.adminSessions = state.adminSessions.filter((s) => s.tokenHash !== h); },
+    deleteAdminSessionsForAdmin: async (adminId, except) => { state.adminSessions = state.adminSessions.filter((s) => s.adminId !== adminId || s.tokenHash === except); },
+    deleteExpiredAdminSessions: async (adminId, at) => { state.adminSessions = state.adminSessions.filter((s) => s.adminId !== adminId || s.expiresAt > at); },
+    insertAuditLog: async (e) => { state.seq += 1; state.auditLogs.push({ id: crypto.randomUUID(), seq: state.seq, createdAt: now(), ...e }); },
+    listAuditLogs: async ({ offset, limit }) => {
+      const rows = [...state.auditLogs].sort((a, b) => b.seq - a.seq);
+      return { total: rows.length, rows: rows.slice(offset, offset + limit).map((r) => ({ ...r })) };
+    },
+    listUsers: async ({ q, offset, limit }) => {
+      const key = (q || '').trim().toLowerCase();
+      const rows = state.users.filter((u) => u.accountStatus !== 'SYSTEM' && (!key || u.usernameKey.includes(key) || u.email.includes(key)))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      return {
+        total: rows.length,
+        rows: rows.slice(offset, offset + limit).map((u) => {
+          const a = state.bankAccounts.find((x) => x.userId === u.id);
+          return { id: u.id, username: u.username, email: u.email, accountStatus: u.accountStatus, createdAt: u.createdAt,
+            account: a ? { accountNumber: a.accountNumber, availableCents: a.availableCents, reservedCents: a.reservedCents } : null };
+        }),
+      };
+    },
+    setSetting: async (key, value) => { state.settings[key] = value; },
+    resetAllData: async () => {
+      const counts = { users: state.users.filter((u) => u.accountStatus !== 'SYSTEM').length, transfers: state.transfers.length, orders: state.orders.length, executions: state.executions.length };
+      state.users = []; state.sessions = []; state.bankAccounts = []; state.ledgerTx = []; state.entries = []; state.transfers = [];
+      state.orders = []; state.positions = []; state.executions = []; state.candles = [];
+      state.ledgerAccounts = state.ledgerAccounts.filter((a) => a.ownerType === 'SYSTEM');
+      for (const l of state.listings) { l.lastPriceCents = l.referencePriceCents; l.previousCloseCents = l.referencePriceCents; l.volume = 0n; l.turnoverCents = 0n; }
+      return counts;
+    },
+    adminStats: async () => {
+      const sys = new Set(state.users.filter((u) => u.accountStatus === 'SYSTEM').map((u) => u.id));
+      const sumCash = (pred) => state.bankAccounts.filter((a) => pred(sys.has(a.userId))).reduce((x, a) => x + a.availableCents + a.reservedCents, 0n);
+      const feeAcc = state.ledgerAccounts.find((a) => a.accountType === 'FEE_REVENUE');
+      return {
+        users: { active: state.users.filter((u) => u.accountStatus === 'ACTIVE').length, suspended: state.users.filter((u) => u.accountStatus === 'SUSPENDED').length },
+        activeSessions: state.sessions.filter((x) => x.expiresAt > now()).length,
+        openOrders: state.orders.filter((o) => ['OPEN', 'PARTIALLY_FILLED'].includes(o.status)).length,
+        listedCount: state.listings.filter((l) => l.status === 'LISTED').length,
+        haltedCount: state.listings.filter((l) => l.status === 'HALTED').length,
+        executions: { count: state.executions.length, turnoverCents: state.listings.reduce((x, l) => x + l.turnoverCents, 0n) },
+        userCashCents: sumCash((isSys) => !isSys), marketMakerCashCents: sumCash((isSys) => isSys),
+        feeRevenueCents: state.entries.filter((e) => e.ledgerAccountId === feeAcc.id).reduce((x, e) => x + e.creditCents - e.debitCents, 0n),
+      };
+    },
 
     verifyLedgerIntegrity: async () => {
       const unbalancedTransactions = [];

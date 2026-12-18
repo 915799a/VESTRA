@@ -253,6 +253,11 @@ class PrismaStore {
     const data = {};
     if (p.lastPriceCents !== undefined) data.lastPrice = formatCents(p.lastPriceCents);
     if (p.referencePriceCents !== undefined) data.referencePrice = formatCents(p.referencePriceCents);
+    if (p.status !== undefined) {
+      data.status = p.status;
+      const l = await this.c.stockListing.findUnique({ where: { id }, select: { companyId: true } });
+      if (l) await this.c.company.update({ where: { id: l.companyId }, data: { listingStatus: p.status } });
+    }
     if (Object.keys(data).length) await this.c.stockListing.update({ where: { id }, data });
     if (p.volumeDelta || p.turnoverDeltaCents) {
       await this.c.$executeRaw(Prisma.sql`UPDATE stock_listings SET volume = volume + ${(p.volumeDelta || 0n).toString()}::bigint,
@@ -374,6 +379,118 @@ class PrismaStore {
       listingId, bucketStart: c.bucketStart, openCents: fromDecimal(c.open), highCents: fromDecimal(c.high), lowCents: fromDecimal(c.low),
       closeCents: fromDecimal(c.close), volume: BigInt(c.volume), turnoverCents: fromDecimal(c.turnover),
     }));
+  }
+
+
+  // ================= PHASE 3.5: 관리자 =================
+  findAdminByUsername(username) { return this.c.admin.findUnique({ where: { username } }); }
+  findAdminById(id) { return this.c.admin.findUnique({ where: { id } }); }
+  countAdmins() { return this.c.admin.count(); }
+  async createAdmin({ username, passwordHash, mustChangePassword = true }) {
+    try { return await this.c.admin.create({ data: { username, passwordHash, mustChangePassword } }); } catch (e) { throw mapUnique(e); }
+  }
+  async updateAdminPassword(id, passwordHash, mustChangePassword) {
+    await this.c.admin.update({ where: { id }, data: { passwordHash, mustChangePassword } });
+  }
+  async touchAdminLogin(id, at) { await this.c.admin.update({ where: { id }, data: { lastLoginAt: at } }); }
+  async createAdminSession({ adminId, tokenHash, expiresAt }) {
+    await this.c.adminSession.create({ data: { adminId, sessionTokenHash: tokenHash, expiresAt } });
+  }
+  async findAdminSessionByTokenHash(h) {
+    const s = await this.c.adminSession.findUnique({ where: { sessionTokenHash: h }, include: { admin: true } });
+    return s ? { id: s.id, adminId: s.adminId, expiresAt: s.expiresAt, admin: s.admin } : null;
+  }
+  async deleteAdminSessionByTokenHash(h) { await this.c.adminSession.deleteMany({ where: { sessionTokenHash: h } }); }
+  async deleteAdminSessionsForAdmin(adminId, exceptHash) {
+    await this.c.adminSession.deleteMany({ where: { adminId, ...(exceptHash ? { sessionTokenHash: { not: exceptHash } } : {}) } });
+  }
+  async deleteExpiredAdminSessions(adminId, at) { await this.c.adminSession.deleteMany({ where: { adminId, expiresAt: { lte: at } } }); }
+
+  async insertAuditLog(e) {
+    await this.c.adminAuditLog.create({
+      data: {
+        adminId: e.adminId || null, adminUsername: e.adminUsername, action: e.action, targetType: e.targetType || null, targetId: e.targetId || null,
+        previousValue: e.previousValue === undefined ? undefined : e.previousValue, newValue: e.newValue === undefined ? undefined : e.newValue,
+        result: e.result, ip: e.ip || null,
+      },
+    });
+  }
+  async listAuditLogs({ offset, limit }) {
+    const [total, rows] = await Promise.all([
+      this.c.adminAuditLog.count(),
+      this.c.adminAuditLog.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: offset, take: limit }),
+    ]);
+    return { total, rows };
+  }
+
+  async listUsers({ q, offset, limit }) {
+    const key = (q || '').trim().toLowerCase();
+    const where = { accountStatus: { not: 'SYSTEM' }, ...(key ? { OR: [{ usernameKey: { contains: key } }, { email: { contains: key } }] } : {}) };
+    const [total, rows] = await Promise.all([
+      this.c.user.count({ where }),
+      this.c.user.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: offset, take: limit, include: { bankAccounts: { orderBy: { createdAt: 'asc' }, take: 1 } } }),
+    ]);
+    return {
+      total,
+      rows: rows.map((u) => ({
+        id: u.id, username: u.username, email: u.email, accountStatus: u.accountStatus, createdAt: u.createdAt,
+        account: u.bankAccounts[0]
+          ? { accountNumber: u.bankAccounts[0].accountNumber, availableCents: fromDecimal(u.bankAccounts[0].availableBalance), reservedCents: fromDecimal(u.bankAccounts[0].reservedBalance) }
+          : null,
+      })),
+    };
+  }
+  async setUserStatus(id, accountStatus) { await this.c.user.update({ where: { id }, data: { accountStatus } }); }
+
+  /** 사용자 기록 전체 삭제 (반드시 store.transaction 안에서 호출). 기업·종목·시스템 원장 계정·관리자 데이터는 유지한다. */
+  async resetAllData() {
+    const c = this.c;
+    const counts = {
+      users: await c.user.count({ where: { accountStatus: { not: 'SYSTEM' } } }),
+      transfers: await c.transfer.count(),
+      orders: await c.stockOrder.count(),
+      executions: await c.stockExecution.count(),
+    };
+    await c.priceCandle.deleteMany();
+    await c.stockExecution.deleteMany();
+    await c.stockOrder.deleteMany();
+    await c.stockPosition.deleteMany();
+    await c.transfer.deleteMany();
+    await c.ledgerEntry.deleteMany();
+    await c.ledgerTransaction.deleteMany();
+    await c.userSession.deleteMany();
+    await c.bankAccount.deleteMany();
+    await c.ledgerAccount.deleteMany({ where: { ownerType: 'USER' } });
+    await c.user.deleteMany();
+    await c.$executeRaw`UPDATE stock_listings SET last_price = reference_price, previous_close = reference_price, volume = 0, turnover = 0`;
+    return counts;
+  }
+
+  async setSetting(key, value, updatedBy) {
+    await this.c.systemSetting.upsert({ where: { key }, create: { key, value, updatedBy: updatedBy || null }, update: { value, updatedBy: updatedBy || null } });
+  }
+
+  /** 대시보드 집계 */
+  async adminStats() {
+    const sum = async (sql) => { const r = await this.c.$queryRaw(sql); return fromDecimal(r[0].s); };
+    const [active, suspended, sessions, openOrders, listed, halted, executions, turnover] = await Promise.all([
+      this.c.user.count({ where: { accountStatus: 'ACTIVE' } }),
+      this.c.user.count({ where: { accountStatus: 'SUSPENDED' } }),
+      this.c.userSession.count({ where: { expiresAt: { gt: new Date() } } }),
+      this.c.stockOrder.count({ where: { status: { in: OPEN_STATUSES } } }),
+      this.c.stockListing.count({ where: { status: 'LISTED' } }),
+      this.c.stockListing.count({ where: { status: 'HALTED' } }),
+      this.c.stockExecution.count(),
+      this.c.stockListing.aggregate({ _sum: { turnover: true } }),
+    ]);
+    const userCash = await sum(Prisma.sql`SELECT COALESCE(SUM(b.available_balance + b.reserved_balance), 0)::text AS s FROM bank_accounts b JOIN users u ON u.id = b.user_id WHERE u.account_status <> 'SYSTEM'`);
+    const mmCash = await sum(Prisma.sql`SELECT COALESCE(SUM(b.available_balance + b.reserved_balance), 0)::text AS s FROM bank_accounts b JOIN users u ON u.id = b.user_id WHERE u.account_status = 'SYSTEM'`);
+    const fees = await sum(Prisma.sql`SELECT COALESCE(SUM(e.credit_amount - e.debit_amount), 0)::text AS s FROM ledger_entries e JOIN ledger_accounts a ON a.id = e.ledger_account_id WHERE a.account_type = 'FEE_REVENUE'`);
+    return {
+      users: { active, suspended }, activeSessions: sessions, openOrders, listedCount: listed, haltedCount: halted,
+      executions: { count: executions, turnoverCents: fromDecimal(turnover._sum.turnover === null ? '0' : String(turnover._sum.turnover)) },
+      userCashCents: userCash, marketMakerCashCents: mmCash, feeRevenueCents: fees,
+    };
   }
 
   /** 원장 검증: 거래별 차변=대변, 계좌 잔액 캐시=원장 합계 */

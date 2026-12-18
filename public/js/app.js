@@ -1,4 +1,5 @@
 import { el } from './components/ui.js';
+import { get } from './api.js';
 import { define, start, go, isCurrent } from './router.js';
 import { session, loadSession, logout } from './auth.js';
 import { loginPage } from './pages/login.js';
@@ -23,9 +24,9 @@ define('/transactions', { auth: true, render: transactionsPage, nav: 'tx' });
 
 const NAV = [
   ['home', '/', '🏠', '홈'],
-  ['bank', '/bank', '🏦', '은행'],
-  ['market', '/market', '📈', '시장'],
-  ['pf', '/portfolio', '💼', '자산'],
+  ['bank', '/bank', '💸', '송금'],
+  ['market', '/market', '📈', '주식'],
+  ['pf', '/portfolio', '💼', '내 자산'],
   ['tx', '/transactions', '🧾', '내역'],
 ];
 
@@ -54,6 +55,10 @@ async function render(path, cfg, token, params) {
   }
   app.replaceChildren(...children);
   window.scrollTo(0, 0);
+  // 관리자가 서버를 멈춰 두었으면 알려준다 (읽기는 되고 사고팔기·송금은 막힌다)
+  get('/world').then((w) => {
+    if (w.paused && isCurrent(token)) app.prepend(el('div', { class: 'pausebar' }, '⏸ 서버가 잠시 멈춰 있어요. 지금은 볼 수만 있고 사고팔기·송금은 안 돼요.'));
+  }).catch(() => {});
   cfg.render(body, { token, params, isCurrent: () => isCurrent(token) });
 }
 

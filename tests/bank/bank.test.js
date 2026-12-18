@@ -27,8 +27,8 @@ test('입금/출금 기능은 제공하지 않는다 (돈이 새로 생기지 �
 test('통화량 보존: 가입 지급금 외에는 돈이 늘지 않고, 수수료는 수수료 계정으로 간다', async () => {
   const { bank, a, b, aAcc, bAcc, store } = await twoUsers({ settings: { 'bank.transferFeeRate': '0.01' } });
   await bank.transfer(a, { toAccountNumber: bAcc, amount: '1000' });
-  await bank.transfer(b, { toAccountNumber: aAcc, amount: '333.33' });
-  await bank.transfer(a, { toUsername: 'bob', amount: '0.01' });
+  await bank.transfer(b, { toAccountNumber: aAcc, amount: '333' });
+  await bank.transfer(a, { toUsername: 'bob', amount: '1' });
   const total = BigInt((await bal(bank, a)).replace('.', '')) + BigInt((await bal(bank, b)).replace('.', ''));
   const st = store._state();
   const feeAcc = st.ledgerAccounts.find((x) => x.accountType === 'FEE_REVENUE').id;
@@ -73,7 +73,7 @@ test('송금: 닉네임(대소문자 무시)으로도 가능, 하이픈 포함 �
 
 test('송금: 잔액 초과/본인/없는 계좌/정지 계정/잘못된 번호 거절', async () => {
   const { bank, a, b, aAcc, bAcc, store } = await twoUsers();
-  await assert.rejects(() => bank.transfer(a, { toUsername: 'bob', amount: '1000000.01' }), { code: 'INSUFFICIENT_FUNDS' });
+  await assert.rejects(() => bank.transfer(a, { toUsername: 'bob', amount: '1000001' }), { code: 'INSUFFICIENT_FUNDS' });
   await assert.rejects(() => bank.transfer(a, { toAccountNumber: aAcc, amount: '1' }), { code: 'SELF_TRANSFER' });
   await assert.rejects(() => bank.transfer(a, { toAccountNumber: '700000000000', amount: '1' }), { code: 'NOT_FOUND' });
   await assert.rejects(() => bank.transfer(a, { toUsername: 'ghost', amount: '1' }), { code: 'NOT_FOUND' });
@@ -88,7 +88,7 @@ test('전액 송금 가능, 잔액은 0이 되고 음수가 되지 않는다', a
   const { bank, a, bAcc } = await twoUsers();
   const r = await bank.transfer(a, { toAccountNumber: bAcc, amount: '1000000.00' });
   assert.equal(r.balanceAfter, '0.00');
-  await assert.rejects(() => bank.transfer(a, { toAccountNumber: bAcc, amount: '0.01' }), { code: 'INSUFFICIENT_FUNDS' });
+  await assert.rejects(() => bank.transfer(a, { toAccountNumber: bAcc, amount: '1' }), { code: 'INSUFFICIENT_FUNDS' });
 });
 
 test('사용자 간 계좌 분리: 남의 accountId로 접근 불가', async () => {
@@ -217,14 +217,14 @@ test('거래 명세서: 기초/기말 잔액과 합계', async () => {
   tick(1000);
   await bank.transfer(b, { toAccountNumber: aAcc, amount: '200' }); tick(); // Alice 입금 +200
   await bank.transfer(a, { toAccountNumber: bAcc, amount: '100' }); tick(); // 수수료 1.00
-  await bank.transfer(a, { toAccountNumber: bAcc, amount: '50' }); // 수수료 0.50
+  await bank.transfer(a, { toAccountNumber: bAcc, amount: '50' }); // 수수료 0.5 → 1 VL 미만은 내림해서 0
   const end = new Date(clock.t + 1000);
   const st = await bank.statement(a, { from: start.toISOString(), to: end.toISOString() });
   assert.equal(st.openingBalance, '1000000.00');
   assert.equal(st.totalIn, '200.00');
-  assert.equal(st.totalOut, '151.50');
-  assert.equal(st.totalFees, '1.50');
-  assert.equal(st.closingBalance, '1000048.50');
+  assert.equal(st.totalOut, '151.00');
+  assert.equal(st.totalFees, '1.00');
+  assert.equal(st.closingBalance, '1000049.00');
   assert.equal(st.items.length, 3);
   assert.equal(st.items[0].direction, 'IN');
   await assert.rejects(() => bank.statement(a, {}), { code: 'VALIDATION_ERROR' });
@@ -243,4 +243,13 @@ test('원장 검증기는 불일치를 실제로 잡아낸다', async () => {
 test('정책 조회: 기본값과 설정값 반영', async () => {
   const e = await twoUsers({ settings: { 'bank.transferFeeRate': '0.0125' } });
   assert.deepEqual(await e.bank.policy(), { currency: 'VL', transferFeeRate: '0.0125' });
+});
+
+test('송금 금액은 소수점 없는 정수만, 수수료도 1 VL 단위로 내림', async () => {
+  const { bank, a, bAcc } = await twoUsers({ settings: { 'bank.transferFeeRate': '0.015' } });
+  for (const amount of ['10.5', '0.5', '100.01']) await assert.rejects(() => bank.transfer(a, { toAccountNumber: bAcc, amount }), { code: 'VALIDATION_ERROR' }, amount);
+  const r = await bank.transfer(a, { toAccountNumber: bAcc, amount: '1001' }); // 1.5% = 15.015 → 15
+  assert.equal(r.fee, '15.00');
+  assert.equal(r.balanceAfter, '998984.00');
+  assert.equal((await bank.transfer(a, { toAccountNumber: bAcc, amount: '10' })).fee, '0.00'); // 0.15 → 0
 });

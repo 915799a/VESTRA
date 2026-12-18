@@ -47,4 +47,9 @@ function feeOf(cents, rateScaled) {
   return (cents * rateScaled) / RATE_SCALE;
 }
 
-module.exports = { parseAmount, formatCents, fromDecimal, parseRate, feeOf };
+/** 수수료도 1 VL 단위로 내림 (화면에 소수점이 생기지 않도록) */
+function feeWhole(cents, rateScaled) {
+  return (feeOf(cents, rateScaled) / 100n) * 100n;
+}
+
+module.exports = { parseAmount, formatCents, fromDecimal, parseRate, feeOf, feeWhole };

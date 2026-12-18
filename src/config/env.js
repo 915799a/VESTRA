@@ -33,6 +33,11 @@ function loadEnv(source = process.env) {
     errors.push('운영(production) 환경에서는 DATABASE_URL이 필수입니다.');
   }
 
+  const adminInitialPassword = source.ADMIN_INITIAL_PASSWORD || '';
+  if (adminInitialPassword && adminInitialPassword.length < 10) {
+    errors.push('ADMIN_INITIAL_PASSWORD는 10자 이상이어야 합니다. (값은 출력하지 않습니다)');
+  }
+
   if (errors.length > 0) {
     const err = new Error(`환경변수 오류:\n- ${errors.join('\n- ')}`);
     err.name = 'EnvValidationError';
@@ -48,6 +53,8 @@ function loadEnv(source = process.env) {
     host: source.HOST || '0.0.0.0',
     logLevel,
     databaseUrl: databaseUrl || null,
+    adminInitialPassword: adminInitialPassword || null,
+    adminResetPassword: source.ADMIN_RESET_PASSWORD === 'true',
   });
 }
 

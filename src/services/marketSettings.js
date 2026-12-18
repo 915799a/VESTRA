@@ -4,8 +4,10 @@ const { parseAmount, parseRate } = require('../utils/money');
 
 /** 시장 운영 설정 기본값 (system_settings가 있으면 그 값이 우선). 기획서에서 미확정인 값은 임시값이다. */
 const MARKET_DEFAULTS = {
+  'world.paused': 'false', // 관리자가 서버를 일시정지하면 true (모든 쓰기 요청과 시간 흐름이 멈춘다)
   'market.status': 'OPEN', // OPEN / HALTED / CLOSED
   'market.feeRate': '0', // 체결 수수료율 (매수·매도 각각 체결대금 × 이 값, 기획서: 미확정)
+  'market.allowLimit': 'false', // 지정가 주문 허용 (기본: 시장가만)
   'market.priceBand': '0.3', // 전일 종가 대비 지정가 허용 범위 ±30% (임시값)
   'market.maxOrderQuantity': '1000000', // 1회 주문 최대 수량 (임시값)
   'market.maxOpenOrders': '50', // 사용자당 미체결 주문 최대 개수 (임시값)
@@ -31,7 +33,9 @@ function resolveMarketSettings(raw = {}) {
   const amount = (k) => parseAmount(get(k)) ?? parseAmount(dflt(k));
   const rate = (k) => parseRate(get(k)) ?? parseRate(dflt(k));
   return {
+    paused: String(get('world.paused')).toLowerCase() === 'true',
     status: ['OPEN', 'HALTED', 'CLOSED'].includes(status) ? status : 'OPEN',
+    allowLimit: String(get('market.allowLimit')).toLowerCase() === 'true',
     feeRate: rate('market.feeRate'),
     priceBand: rate('market.priceBand'),
     maxOrderQuantity: BigInt(int(get('market.maxOrderQuantity'), 1000000, 1, 1000000000)),

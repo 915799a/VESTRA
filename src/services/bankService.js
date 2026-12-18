@@ -4,7 +4,7 @@ const {
   StoreConflictError, StoreNegativeBalanceError,
   validation, notFound, forbidden, conflict, unprocessable,
 } = require('../utils/errors');
-const { parseAmount, formatCents, feeOf } = require('../utils/money');
+const { parseAmount, formatCents, feeWhole: feeOf } = require('../utils/money');
 const { sanitizeMemo, validateIdempotencyKey, str } = require('../utils/validate');
 const { resolveBankSettings, KEYS } = require('./bankSettings');
 const {
@@ -124,6 +124,7 @@ function createBankService({ store }) {
   async function transfer(user, body, rawKey) {
     const amount = parseAmount(body.amount);
     if (amount === null) throw validation('송금 금액이 올바르지 않습니다. (0보다 큰 금액, 소수점 둘째 자리까지)');
+    if (amount % 100n !== 0n) throw validation('금액은 소수점 없이 정수로 입력해 주세요.');
     const memo = sanitizeMemo(body.memo);
     const key = validateIdempotencyKey(rawKey);
     const sender = await ownAccount(user, body.accountId);

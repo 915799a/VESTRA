@@ -1,12 +1,11 @@
 'use strict';
 
-const { feeOf } = require('../utils/money');
+const { feeWhole: feeOf } = require('../utils/money');
 
 const SCALE = 1000000n;
 
-/** 호가 단위(센트): 1,000 VL 미만 0.10 / 10,000 VL 미만 1 / 그 이상 10 */
+/** 호가 단위(센트): 10,000 VL 미만 1 VL / 그 이상 10 VL (소수점 가격 없음) */
 function tickCents(priceCents) {
-  if (priceCents < 100000n) return 10n;
   if (priceCents < 1000000n) return 100n;
   return 1000n;
 }

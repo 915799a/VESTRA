@@ -6,6 +6,8 @@ const { createBankService } = require('../../src/services/bankService');
 const { createRateLimiter } = require('../../src/utils/rateLimiter');
 const { createTradingService } = require('../../src/services/tradingService');
 const { buildInitialMarket } = require('../../src/services/seedBuilder');
+const { createAdminService } = require('../../src/services/adminService');
+const { createWorldService } = require('../../src/services/worldService');
 
 function setup({ settings, now, withMarket = false } = {}) {
   const clock = { t: Date.now() };
@@ -20,12 +22,14 @@ function setup({ settings, now, withMarket = false } = {}) {
   });
   const bank = createBankService({ store });
   const trading = createTradingService({ store, now: nowFn });
+  const world = createWorldService({ store, ttlMs: 0 });
+  const admin = createAdminService({ store, hasher, trading, world, now: nowFn });
   const tick = (ms = 1000) => { clock.t += ms; };
   async function signup(name, extra = {}) {
     const r = await auth.register({ username: name, email: `${name.toLowerCase()}@test.com`, password: 'password123', ...extra }, { ip: '1.1.1.1' });
     return r;
   }
-  return { store, hasher, auth, bank, trading, market, clock, tick, signup };
+  return { store, hasher, auth, bank, trading, world, admin, market, clock, tick, signup };
 }
 
 module.exports = { setup };

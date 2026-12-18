@@ -136,9 +136,8 @@ test('거래 컨트롤러: 인증 필요, 주문/취소/포트폴리오 흐름(E
   assert.equal(pf.res.body.data.holdings[0].quantity, '3');
   const ob = await call(route(tc.orderbook), fakeReq({ cookie, params: { ticker: 'lmnt' } }));
   assert.equal(ob.res.body.data.bids.length, 5);
-  const bad = await call(route(tc.placeOrder), fakeReq({ method: 'POST', cookie, body: { ticker: 'LMNT', side: 'BUY', type: 'LIMIT', quantity: '1', limitPrice: '1' } }));
-  assert.equal(bad.err.code, 'PRICE_OUT_OF_BAND');
   const lim = await call(route(tc.placeOrder), fakeReq({ method: 'POST', cookie, body: { ticker: 'LMNT', side: 'BUY', type: 'LIMIT', quantity: '1', limitPrice: '25000' } }));
-  const c = await call(route(tc.cancelOrder), fakeReq({ method: 'POST', cookie, params: { id: lim.res.body.data.order.id } }));
-  assert.equal(c.res.body.data.order.status, 'CANCELLED');
+  assert.equal(lim.err.code, 'LIMIT_DISABLED'); // 지정가는 쓰지 않는다 (시장가만)
+  const mk = await call(route(tc.placeOrder), fakeReq({ method: 'POST', cookie, body: { ticker: 'LMNT', side: 'BUY', quantity: '1' } })); // type 생략 = 시장가
+  assert.equal(mk.res.statusCode, 201);
 });

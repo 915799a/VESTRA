@@ -6,7 +6,8 @@ const OPEN = ['OPEN', 'PARTIALLY_FILLED'];
 
 /** 가상 시장 참여자까지 준비된 시장 + 사용자 n명 */
 async function market(opts = {}, names = ['Alice', 'Bob']) {
-  const s = setup({ withMarket: true, ...opts });
+  // 엔진(가상 시장 참여자 호가 포함) 검증을 위해 지정가를 켠다. 실제 서비스 기본값은 지정가 꺼짐(시장가만).
+  const s = setup({ withMarket: true, ...opts, settings: { 'market.allowLimit': 'true', ...(opts.settings || {}) } });
   const out = await s.trading.bootstrap();
   const users = {};
   for (const n of names) { const r = await s.signup(n); users[n] = r.user; s.tick(); }

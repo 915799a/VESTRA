@@ -4,7 +4,7 @@ const {
   StoreConflictError, StoreNegativeBalanceError,
   validation, notFound, forbidden, conflict, unprocessable,
 } = require('../utils/errors');
-const { parseAmount, formatCents, feeOf } = require('../utils/money');
+const { parseAmount, formatCents, feeWhole: feeOf } = require('../utils/money');
 const { validateIdempotencyKey, str } = require('../utils/validate');
 const { resolveMarketSettings, MARKET_KEYS } = require('./marketSettings');
 const { tickCents, isOnTick, reserveFor, affordableQty, ladder } = require('./marketMath');
@@ -52,7 +52,7 @@ function createTradingService({ store, now = () => new Date() }) {
     if (!/^[A-Z]{2,6}$/.test(ticker)) throw validation('종목 코드가 올바르지 않습니다.');
     const side = str(body.side).trim().toUpperCase();
     if (!['BUY', 'SELL'].includes(side)) throw validation('주문 방향은 BUY(매수) 또는 SELL(매도)여야 합니다.');
-    const type = str(body.type !== undefined ? body.type : body.orderType).trim().toUpperCase();
+    const type = str(body.type !== undefined ? body.type : body.orderType).trim().toUpperCase() || 'MARKET';
     if (!['MARKET', 'LIMIT'].includes(type)) throw validation('주문 유형은 MARKET(시장가) 또는 LIMIT(지정가)여야 합니다.');
     const q = typeof body.quantity === 'number' ? String(body.quantity) : str(body.quantity).trim();
     if (!/^\d{1,10}$/.test(q) || BigInt(q) < 1n) throw validation('수량은 1 이상의 정수여야 합니다.');
@@ -198,8 +198,10 @@ function createTradingService({ store, now = () => new Date() }) {
       if (ex) return { ...replayOrder(ex, input), order: orderView(ex, listing0) };
     }
     const st = resolveMarketSettings(await tx.getSettings(MARKET_KEYS));
+    if (st.paused) throw unprocessable('SERVER_PAUSED', '지금은 서버가 잠시 멈춰 있어요. 조금만 기다려 주세요.');
     if (st.status !== 'OPEN') throw unprocessable('MARKET_CLOSED', '지금은 거래할 수 없는 시간입니다. (시장 정지)');
     if (listing.status !== 'LISTED') throw unprocessable('TRADING_HALTED', '거래가 정지된 종목입니다.');
+    if (input.type === 'LIMIT' && !st.allowLimit) throw unprocessable('LIMIT_DISABLED', '지정가 주문은 지원하지 않아요. 바로 사고파는 시장가로 주문해 주세요.');
     if (input.quantity > st.maxOrderQuantity) throw unprocessable('QUANTITY_LIMIT', `1회 최대 주문 수량은 ${st.maxOrderQuantity}주입니다.`);
 
     if (input.type === 'LIMIT') {

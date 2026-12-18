@@ -16,6 +16,7 @@ function createApp({ config, logger, checkDb = checkDatabase, services = null })
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/v1', createApiRouter({ config, logger, checkDb, services }));
+  app.get(['/admin', '/admin/'], (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'admin.html')));
   app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: config.isProduction ? '1h' : 0 }));
 
   app.use(notFoundHandler);

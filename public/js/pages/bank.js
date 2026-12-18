@@ -42,7 +42,8 @@ export async function bankPage(root, ctx) {
     const to = el('input', { class: 'input', autocomplete: 'off', autocapitalize: 'none', placeholder: '계좌번호(12자리) 또는 닉네임' });
     const lookBtn = el('button', { class: 'btn secondary', type: 'button' }, '받는 사람 조회');
     const found = el('div', {});
-    const amount = el('input', { class: 'input', inputmode: 'decimal', autocomplete: 'off', placeholder: '0.00' });
+    const amount = el('input', { class: 'input', inputmode: 'numeric', autocomplete: 'off', placeholder: '보낼 금액 (VL)' });
+    amount.addEventListener('input', () => { amount.value = amount.value.replace(/[^\d]/g, ''); });
     const memo = el('input', { class: 'input', maxlength: '100', placeholder: '선택 입력 (최대 100자)' });
     const err = el('div', { class: 'err' });
     const feeHint = el('div', { class: 'hint' });
@@ -74,7 +75,7 @@ export async function bankPage(root, ctx) {
       err.textContent = '';
       if (!receiver) { err.textContent = '먼저 받는 사람을 조회해 주세요.'; return; }
       const amt = toCents(amount.value);
-      if (amt === null) { err.textContent = '금액을 올바르게 입력해 주세요. (0보다 큰 금액, 소수점 둘째 자리까지)'; return; }
+      if (amt === null) { err.textContent = '보낼 금액을 숫자로 입력해 주세요. (소수점 없이)'; return; }
       const fee = feeCents(amt, policy.transferFeeRate); const total = amt + fee; const cur = cents(account.availableBalance);
       if (total > cur) { err.textContent = '사용 가능 잔액이 부족합니다.'; return; }
       const isNumber = String(receiver.q).replace(/[\s-]/g, '').match(/^\d{12}$/);

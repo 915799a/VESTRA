@@ -358,3 +358,50 @@ model PriceCandle {
   @@unique([listingId, bucketStart])
   @@map("price_candles")
 }
+
+// ===================== PHASE 3.5: 관리자 =====================
+
+model Admin {
+  id                 String    @id @default(uuid()) @db.Uuid
+  username           String    @unique
+  passwordHash       String    @map("password_hash")
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  status             String    @default("ACTIVE")
+  lastLoginAt        DateTime? @map("last_login_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  sessions AdminSession[]
+
+  @@map("admins")
+}
+
+model AdminSession {
+  id               String   @id @default(uuid()) @db.Uuid
+  adminId          String   @map("admin_id") @db.Uuid
+  sessionTokenHash String   @unique @map("session_token_hash")
+  expiresAt        DateTime @map("expires_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  admin Admin @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@map("admin_sessions")
+}
+
+model AdminAuditLog {
+  id            String   @id @default(uuid()) @db.Uuid
+  adminId       String?  @map("admin_id") @db.Uuid
+  adminUsername String   @map("admin_username")
+  action        String
+  targetType    String?  @map("target_type")
+  targetId      String?  @map("target_id")
+  previousValue Json?    @map("previous_value")
+  newValue      Json?    @map("new_value")
+  result        String
+  ip            String?
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("admin_audit_logs")
+}

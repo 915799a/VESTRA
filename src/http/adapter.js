@@ -21,15 +21,15 @@ function readCookie(header, name) {
  * 컨트롤러는 ctx({body, query, params, ip, user, sessionToken, idempotencyKey})를 받아
  * {status, body, setSession, clearSession}을 돌려준다. → Express 없이도 테스트할 수 있다.
  */
-function createRouteFactory({ authenticate, config }) {
-  const cookieBase = { httpOnly: true, secure: config.isProduction, sameSite: 'lax', path: '/' };
+function createRouteFactory({ authenticate, config, cookieName = COOKIE_NAME, sameSite = 'lax' }) {
+  const cookieBase = { httpOnly: true, secure: config.isProduction, sameSite, path: '/' };
   return function route(handler, { auth = true } = {}) {
     return async (req, res, next) => {
       try {
-        const sessionToken = readCookie(req.headers.cookie, COOKIE_NAME);
+        const sessionToken = readCookie(req.headers.cookie, cookieName);
         const user = sessionToken ? await authenticate(sessionToken) : null;
         if (auth && !user) {
-          if (sessionToken) res.clearCookie(COOKIE_NAME, cookieBase);
+          if (sessionToken) res.clearCookie(cookieName, cookieBase);
           throw unauthorized();
         }
         const result = await handler({
@@ -41,8 +41,8 @@ function createRouteFactory({ authenticate, config }) {
           sessionToken,
           idempotencyKey: req.get('idempotency-key') || null,
         });
-        if (result.setSession) res.cookie(COOKIE_NAME, result.setSession.token, { ...cookieBase, expires: result.setSession.expiresAt });
-        if (result.clearSession) res.clearCookie(COOKIE_NAME, cookieBase);
+        if (result.setSession) res.cookie(cookieName, result.setSession.token, { ...cookieBase, expires: result.setSession.expiresAt });
+        if (result.clearSession) res.clearCookie(cookieName, cookieBase);
         res.status(result.status || 200).json({ success: true, data: result.body === undefined ? null : result.body });
       } catch (err) {
         next(err);
@@ -67,4 +67,6 @@ function csrfGuard() {
   };
 }
 
-module.exports = { createRouteFactory, csrfGuard, readCookie, COOKIE_NAME };
+const ADMIN_COOKIE_NAME = 'vestra_admin';
+
+module.exports = { createRouteFactory, csrfGuard, readCookie, COOKIE_NAME, ADMIN_COOKIE_NAME };

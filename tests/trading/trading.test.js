@@ -372,3 +372,23 @@ test('시장 목록에 거래량/거래대금이 반영되고 정렬할 수 있�
   assert.equal(top.items[0].ticker, 'LMNT');
   assert.deepEqual([top.items[0].volume, top.items[0].turnover], ['7', '175350.00']);
 });
+
+test('기본 설정: 지정가는 쓸 수 없고 시장가만 가능 (type 생략 = 시장가)', async () => {
+  const s = await market({ settings: { 'market.allowLimit': 'false' } });
+  await assert.rejects(() => limit(s, s.Alice, 'BUY', 'LMNT', 1, 25000), { code: 'LIMIT_DISABLED' });
+  const r = await s.trading.placeOrder(s.Alice, { ticker: 'LMNT', side: 'BUY', quantity: 2 });
+  assert.equal(r.order.type, 'MARKET');
+  assert.equal(r.order.status, 'FILLED');
+  assert.equal((await s.trading.listOrders(s.Alice, { status: 'open' })).total, 0); // 사용자에게는 미체결 주문이 생기지 않는다
+  await invariants(s);
+});
+
+test('소수점 없는 가격·금액: 모든 호가와 체결가가 1 VL 단위 정수, 수수료도 정수', async () => {
+  const s = await market({ settings: { 'market.feeRate': '0.003' } });
+  for (const o of s.store._state().orders) assert.equal(o.limitPriceCents % 100n, 0n, `호가 ${o.limitPriceCents}`);
+  const r = await buy(s, s.Alice, 'HRVS', 7); // 저가주 (2,900 VL대)
+  assert.ok(r.fills.every((f) => /\.00$/.test(f.price) && /\.00$/.test(f.fee) && /\.00$/.test(f.total)));
+  const sold = await sell(s, s.Alice, 'HRVS', 7);
+  assert.ok(sold.fills.every((f) => /\.00$/.test(f.price) && /\.00$/.test(f.fee) && /\.00$/.test(f.total)));
+  await invariants(s);
+});

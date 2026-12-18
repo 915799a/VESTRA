@@ -20,10 +20,19 @@ export function el(tag, attrs, ...children) {
 /** "1234567.5" → "1,234,567.50" (문자열로만 처리, 부동소수점 사용 안 함) */
 export function vl(s) {
   if (s === null || s === undefined) return '-';
-  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(s));
+  const m = /^(-?)(\d+)(?:\.\d+)?$/.exec(String(s));
   if (!m) return String(s);
-  const frac = (m[3] || '').padEnd(2, '0').slice(0, 2);
-  return `${m[1]}${m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${frac}`;
+  const int = m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${m[1] && /[1-9]/.test(m[2]) ? '-' : ''}${int}`; // 소수점 아래는 보여주지 않는다
+}
+
+/** 퍼센트도 소수점 없이: "5.40" → "5", "-0.20" → "0" */
+export function pct(rate) {
+  if (rate === null || rate === undefined) return '';
+  const n = Number(rate);
+  if (!Number.isFinite(n)) return String(rate);
+  const r = Math.round(Math.abs(n));
+  return `${n < 0 && r > 0 ? '-' : ''}${r}`;
 }
 
 export function fmtDate(iso) {
@@ -50,7 +59,7 @@ export function feeCents(cents, rateStr) {
   const m = /^(\d+)(?:\.(\d+))?$/.exec(String(rateStr || '0'));
   if (!m) return 0n;
   const scaled = BigInt(m[1]) * 1000000n + BigInt((m[2] || '').padEnd(6, '0').slice(0, 6));
-  return (cents * scaled) / 1000000n;
+  return (((cents * scaled) / 1000000n) / 100n) * 100n; // 서버와 같게 1 VL 단위로 내림
 }
 
 export function toast(msg, type) {
@@ -118,9 +127,10 @@ export function changeInfo(change, rate) {
   const n = Number(change);
   const dir = n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
   const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '–';
-  const sign = dir === 'up' ? '+' : '';
+  const p = pct(rate);
+  const sign = dir === 'up' && p !== '0' ? '+' : '';
   const abs = String(change).replace('-', '');
-  return { dir, text: `${arrow} ${vl(abs)} (${sign}${rate}%)`, short: `${arrow} ${sign}${rate}%` };
+  return { dir, text: `${arrow} ${vl(abs)} (${sign}${p}%)`, short: `${arrow} ${sign}${p}%` };
 }
 
 export const FIN_STATUS = { GROWTH: '성장', STABLE: '안정', STAGNANT: '정체', CRISIS: '위기', RESTRUCTURING: '구조조정', BANKRUPTCY_RISK: '파산 위험' };
@@ -131,9 +141,9 @@ export function pnlInfo(value, rate) {
   const n = Number(value);
   const dir = n > 0 ? 'up' : n < 0 ? 'down' : 'flat';
   const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '–';
-  const sign = dir === 'up' ? '+' : '';
-  const r = rate === null || rate === undefined ? '' : ` (${sign}${rate}%)`;
-  return { dir, text: `${arrow} ${sign}${vl(value)}${r}` };
+  const p = rate === null || rate === undefined ? null : pct(rate);
+  const r = p === null ? '' : ` (${dir === 'up' && p !== '0' ? '+' : ''}${p}%)`;
+  return { dir, text: `${arrow} ${dir === 'up' ? '+' : ''}${vl(value)}${r}` };
 }
 export const ORDER_STATUS = { PENDING: '접수 대기', OPEN: '미체결', PARTIALLY_FILLED: '일부 체결', FILLED: '체결 완료', CANCELLED: '취소', REJECTED: '거절', EXPIRED: '만료' };
 export const intStr = (s) => String(s).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
