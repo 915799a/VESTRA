@@ -33,6 +33,8 @@ export async function stockPage(root, ctx) {
   const mine = el('section', { class: 'card' });
   const trade = el('section', { class: 'card' });
   const result = el('div', {});
+  const chartCard = el('section', { class: 'card' });
+  let range = '1h';
 
   const holding = () => pf.holdings.find((h) => h.ticker === s.ticker) || null;
   const askPrice = () => (ob.asks.length ? toBig(ob.asks[0].price) : null);
@@ -64,17 +66,21 @@ export async function stockPage(root, ctx) {
   }
   const clampQty = (n) => Math.max(1, Math.min(Math.floor(Number(n) || 1), 1000000));
 
+  let refreshSum = () => {};
   function drawTrade() {
     const isBuy = side === 'BUY';
-    const price = isBuy ? askPrice() : bidPrice();
-    const max = maxQty();
+    const priceNow = () => (isBuy ? askPrice() : bidPrice());
     const qtyInput = el('input', { class: 'input qty', inputmode: 'numeric', autocomplete: 'off', value: String(qty), 'aria-label': '몇 주' });
     const sum = el('div', { class: 'tradesum' });
+    const hint = el('div', { class: 'hint' });
     const err = el('div', { class: 'err' });
     const go1 = el('button', { class: `btn big ${isBuy ? 'buy' : 'sell'}`, type: 'button' }, isBuy ? '사기' : '팔기');
 
     const refresh = () => {
+      const price = priceNow();
+      const max = maxQty();
       qtyInput.value = String(qty);
+      hint.textContent = max >= 1 ? (isBuy ? `내 돈으로 최대 ${vl(max)}주까지 살 수 있어요.` : `팔 수 있는 주식: ${vl(max)}주`) : '';
       if (price === null) { sum.textContent = isBuy ? '지금은 팔고 있는 곳이 없어요.' : '지금은 사 주는 곳이 없어요.'; go1.disabled = true; return; }
       const total = price * BigInt(qty);
       sum.replaceChildren(
@@ -82,12 +88,15 @@ export async function stockPage(root, ctx) {
         el('div', { class: 'row' }, el('span', {}, isBuy ? '내야 하는 돈 (약)' : '받는 돈 (약)'), el('b', {}, `${vl(String(total))} VL`)));
       go1.disabled = false;
     };
+    refreshSum = refresh; // 가격이 바뀌면 자동으로 다시 계산
     const set = (n) => { qty = clampQty(n); refresh(); };
     qtyInput.addEventListener('input', () => { qtyInput.value = qtyInput.value.replace(/\D/g, ''); qty = clampQty(qtyInput.value); err.textContent = ''; refresh(); });
     qtyInput.addEventListener('blur', () => { qtyInput.value = String(qty); });
 
     go1.addEventListener('click', () => {
       err.textContent = '';
+      const price = priceNow();
+      const max = maxQty();
       if (price === null) return;
       if (isBuy && max < 1) { err.textContent = '돈이 모자라요. 한 주도 살 수 없어요.'; return; }
       if (isBuy && qty > max) { err.textContent = `돈이 모자라요. 지금은 최대 ${vl(max)}주까지 살 수 있어요.`; return; }
@@ -119,9 +128,8 @@ export async function stockPage(root, ctx) {
         el('button', { type: 'button', class: 'step', 'aria-label': '하나 늘리기', onclick: () => set(qty + 1) }, '+')),
       el('div', { class: 'chips', style: 'margin-top:10px' },
         [5, 10, 50].map((n) => el('button', { type: 'button', class: 'chip', onclick: () => set(qty + n) }, `+${n}`)),
-        el('button', { type: 'button', class: 'chip', onclick: () => set(max) }, isBuy ? '살 수 있는 만큼' : '전부')),
-      sum, err, go1,
-      max >= 1 ? el('div', { class: 'hint' }, isBuy ? `내 돈으로 최대 ${vl(max)}주까지 살 수 있어요.` : `팔 수 있는 주식: ${vl(max)}주`) : null);
+        el('button', { type: 'button', class: 'chip', onclick: () => set(maxQty()) }, isBuy ? '살 수 있는 만큼' : '전부')),
+      sum, err, go1, hint);
     refresh();
   }
 
@@ -138,8 +146,40 @@ export async function stockPage(root, ctx) {
     toast(isBuy ? '샀어요!' : '팔았어요!', 'ok');
   }
 
-  drawHead(); drawMine(); drawTrade();
-  holder.replaceChildren(head, mine, trade, result,
+
+  async function drawChart() {
+    let d;
+    try { d = await get(`/market/stocks/${encodeURIComponent(ticker)}/chart`, { range }); } catch { return; }
+    const pts = d.candles.map((c) => Number(c.close));
+    const chips = el('div', { class: 'chips' }, [['1h', '1시간'], ['1d', '하루']].map(([k, label]) =>
+      el('button', { type: 'button', class: `chip ${range === k ? 'on' : ''}`, onclick: () => { range = k; drawChart(); } }, label)));
+    let body;
+    if (pts.length < 2) {
+      body = el('div', { class: 'empty' }, '곧 그래프가 그려져요. (몇 초마다 가격이 바뀌어요)');
+    } else {
+      const min = Math.min(...pts); const max = Math.max(...pts); const span = max - min || 1;
+      const W = 300; const H = 90;
+      const xy = pts.map((v, i) => `${((i / (pts.length - 1)) * W).toFixed(1)},${(H - 6 - ((v - min) / span) * (H - 12)).toFixed(1)}`).join(' ');
+      const up = pts[pts.length - 1] >= pts[0];
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'spark'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', '가격 그래프');
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      line.setAttribute('points', xy); line.setAttribute('fill', 'none'); line.setAttribute('stroke', up ? '#E34B4B' : '#2878D0'); line.setAttribute('stroke-width', '2.5'); line.setAttribute('stroke-linejoin', 'round'); line.setAttribute('vector-effect', 'non-scaling-stroke');
+      svg.append(line);
+      body = el('div', {}, svg, el('div', { class: 'row small' }, el('span', {}, '가장 쌌을 때'), el('span', {}, `${vl(String(min))} VL`)), el('div', { class: 'row small' }, el('span', {}, '가장 비쌌을 때'), el('span', {}, `${vl(String(max))} VL`)));
+    }
+    chartCard.replaceChildren(el('h2', {}, '가격이 어떻게 움직였나요?'), chips, body);
+  }
+
+  // 가격은 몇 초마다 스스로 바뀐다 → 화면도 자동으로 새로 고친다 (이 화면을 벗어나면 멈춘다)
+  const timer = setInterval(async () => {
+    if (!ctx.isCurrent()) { clearInterval(timer); return; }
+    if (document.hidden) return;
+    try { await loadAll(); drawHead(); drawMine(); refreshSum(); drawChart(); } catch { /* 다음 번에 다시 */ }
+  }, 5000);
+
+  drawHead(); drawMine(); drawTrade(); drawChart();
+  holder.replaceChildren(head, chartCard, mine, trade, result,
     el('section', { class: 'card' }, el('h2', {}, '이 회사는 어떤 곳이에요?'),
       el('p', { class: 'desc' }, s.company.description),
       el('div', { class: 'mt16' },

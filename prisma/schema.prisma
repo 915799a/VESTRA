@@ -262,6 +262,7 @@ model StockListing {
   lastPrice     Decimal   @map("last_price") @db.Decimal(20, 2)
   previousClose Decimal   @map("previous_close") @db.Decimal(20, 2)
   referencePrice Decimal  @map("reference_price") @db.Decimal(20, 2)
+  anchorPrice   Decimal   @map("anchor_price") @db.Decimal(20, 2)
   volume        BigInt    @default(0)
   turnover      Decimal   @default(0) @db.Decimal(28, 2)
 

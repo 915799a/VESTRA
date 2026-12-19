@@ -26,6 +26,7 @@ function createAdminController({ admin, world }) {
     pause: async ({ user, ip }) => ({ body: await admin.setPaused(user, true, ip) }),
     resume: async ({ user, ip }) => ({ body: await admin.setPaused(user, false, ip) }),
     reset: async ({ user, body, ip }) => ({ body: await admin.resetAll(user, body, ip) }),
+    resetKeepAccounts: async ({ user, body, ip }) => ({ body: await admin.resetKeepAccounts(user, body, ip) }),
     users: async ({ user, query }) => ({ body: await admin.users(user, flat(query)) }),
     userStatus: async ({ user, params, body, ip }) => ({ body: await admin.setUserStatus(user, params.id, body, ip) }),
     market: async ({ user }) => ({ body: await admin.marketOverview(user) }),

@@ -5,7 +5,8 @@ const { validation, unauthorized, forbidden, notFound, unprocessable, StoreConfl
 const { parseAmount, parseRate, formatCents } = require('../utils/money');
 const { str } = require('../utils/validate');
 const { createRateLimiter } = require('../utils/rateLimiter');
-const { DEFAULTS: BANK_DEFAULTS } = require('./bankSettings');
+const { DEFAULTS: BANK_DEFAULTS, KEYS: BANK_KEYS, resolveBankSettings } = require('./bankSettings');
+const { creditFromTreasury } = require('./ledgerOps');
 const { MARKET_DEFAULTS } = require('./marketSettings');
 
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -20,6 +21,9 @@ const SETTING_DEFS = {
   'bank.signupGrant': { label: '가입 지급금 (VL)', kind: 'amount', hint: '앞으로 가입하는 사용자부터 적용' },
   'market.maxOrderQuantity': { label: '1회 최대 주문 수량 (주)', kind: 'int', min: 1, max: 1000000000 },
   'market.maxOpenOrders': { label: '미체결 주문 최대 개수', kind: 'int', min: 1, max: 1000 },
+  'sim.tickSeconds': { label: '가격이 바뀌는 간격 (초)', kind: 'int', min: 1, max: 3600, hint: '짧을수록 자주 움직여요. 서버가 일시정지면 멈춰요.' },
+  'sim.dayTicks': { label: '하루로 치는 갱신 횟수', kind: 'int', min: 1, max: 100000, hint: '이 횟수마다 "어제 가격"이 오늘 가격으로 바뀌어요 (기본 144 = 24분)' },
+  'sim.volatility': { label: '가격 출렁임 배율', kind: 'decimal', min: 0, max: 5, hint: '0이면 안 움직이고, 1이 기본, 클수록 크게 움직여요' },
   'market.mm.enabled': { label: '가상 시장 참여자 사용', kind: 'bool', hint: 'false면 새 호가를 올리지 않음 (재시작 후 적용)' },
 };
 const SETTING_KEYS = Object.keys(SETTING_DEFS);
@@ -45,6 +49,12 @@ function normalizeSetting(key, input) {
     }
     case 'int': {
       if (!/^\d{1,10}$/.test(String(raw))) throw validation(`${def.label}은(는) 정수여야 합니다.`);
+      const n = Number(raw);
+      if (n < def.min || n > def.max) throw validation(`${def.label}은(는) ${def.min}~${def.max} 사이여야 합니다.`);
+      return String(n);
+    }
+    case 'decimal': {
+      if (!/^\d(\.\d{1,2})?$/.test(String(raw))) throw validation(`${def.label}은(는) 0~5 사이 숫자여야 합니다. (예: 1.5)`);
       const n = Number(raw);
       if (n < def.min || n > def.max) throw validation(`${def.label}은(는) ${def.min}~${def.max} 사이여야 합니다.`);
       return String(n);
@@ -157,6 +167,7 @@ function createAdminService({ store, hasher, trading, world, now = () => new Dat
     const [stats, raw, logs, paused] = await Promise.all([store.adminStats(), store.getSettings(['market.status']), store.listAuditLogs({ offset: 0, limit: 5 }), world.isPaused({ fresh: true })]);
     return {
       paused,
+      sim: await (async () => { const v = (await store.getSettings(['sim.state']))['sim.state'] || {}; return { ticks: Number(v.ticks || 0), lastTickAt: v.lastTickAt || null }; })(),
       marketStatus: raw['market.status'] || MARKET_DEFAULTS['market.status'],
       users: stats.users, activeSessions: stats.activeSessions, openOrders: stats.openOrders,
       listedCount: stats.listedCount, haltedCount: stats.haltedCount,
@@ -307,7 +318,40 @@ function createAdminService({ store, hasher, trading, world, now = () => new Dat
     return { reset: true, removed: counts, marketMaker: mm };
   }
 
-  return { setPaused, resetAll, bootstrap, login, logout, authenticate, changePassword, dashboard, auditLogs, users, setUserStatus, marketOverview, updateSettings, setListingStatus, refreshLiquidity, verifyLedger, SETTING_DEFS };
+  /**
+   * 계정(닉네임·비밀번호·계좌)은 그대로 두고, 돈·주식·주문·거래·원장 기록만 처음으로 되돌린다.
+   * 모든 사용자의 잔액은 0으로 만든 뒤 가입 지급금을 다시 넣고, 가격은 처음 값으로 돌아간다. 로그인 상태는 유지된다.
+   */
+  async function resetKeepAccounts(admin, body, ip) {
+    guard(admin);
+    if (str(body && body.confirm).trim() !== '초기화') throw validation('확인 문구로 "초기화"를 입력해 주세요.');
+    if (!(await world.isPaused({ fresh: true }))) throw unprocessable('PAUSE_REQUIRED', '초기화하려면 먼저 서버를 일시정지해 주세요.');
+    let counts;
+    try {
+      counts = await store.transaction(async (tx) => {
+        const c = await tx.resetKeepAccounts();
+        const grant = resolveBankSettings(await tx.getSettings(BANK_KEYS)).signupGrantCents;
+        const accounts = await tx.listUserBankAccounts();
+        let regranted = 0;
+        if (grant > 0n) {
+          for (const a of accounts) {
+            const locked = (await tx.lockBankAccounts([a.id])).get(a.id);
+            await creditFromTreasury(tx, { account: locked, amountCents: grant, type: 'GRANT', description: '가입 지급금 (초기화)' });
+            regranted += 1;
+          }
+        }
+        return { ...c, regranted };
+      });
+    } catch (e) {
+      await audit(admin, 'WORLD_RESET_KEEP_ACCOUNTS', { targetType: 'WORLD', result: 'FAILED', newValue: { error: String(e.message).slice(0, 200) }, ip });
+      throw e;
+    }
+    const mm = await trading.bootstrap();
+    await audit(admin, 'WORLD_RESET_KEEP_ACCOUNTS', { targetType: 'WORLD', newValue: { ...counts, marketMaker: mm }, ip });
+    return { reset: true, kept: counts.users, removed: counts, marketMaker: mm };
+  }
+
+  return { setPaused, resetAll, resetKeepAccounts, bootstrap, login, logout, authenticate, changePassword, dashboard, auditLogs, users, setUserStatus, marketOverview, updateSettings, setListingStatus, refreshLiquidity, verifyLedger, SETTING_DEFS };
 }
 
 module.exports = { createAdminService, SETTING_DEFS, ADMIN_SESSION_TTL_MS };

@@ -38,7 +38,9 @@ const OPEN_STATUSES = ['OPEN', 'PARTIALLY_FILLED'];
 function toListing(r) {
   return {
     id: r.id, companyId: r.companyId, ticker: r.company.ticker, companyName: r.company.companyName, status: r.status,
+    financialStatus: r.company.financialStatus,
     lastPriceCents: fromDecimal(r.lastPrice), previousCloseCents: fromDecimal(r.previousClose), referencePriceCents: fromDecimal(r.referencePrice),
+    anchorPriceCents: fromDecimal(r.anchorPrice),
     volume: BigInt(r.volume), turnoverCents: fromDecimal(r.turnover),
   };
 }
@@ -253,6 +255,7 @@ class PrismaStore {
     const data = {};
     if (p.lastPriceCents !== undefined) data.lastPrice = formatCents(p.lastPriceCents);
     if (p.referencePriceCents !== undefined) data.referencePrice = formatCents(p.referencePriceCents);
+    if (p.previousCloseCents !== undefined) data.previousClose = formatCents(p.previousCloseCents);
     if (p.status !== undefined) {
       data.status = p.status;
       const l = await this.c.stockListing.findUnique({ where: { id }, select: { companyId: true } });
@@ -462,8 +465,53 @@ class PrismaStore {
     await c.bankAccount.deleteMany();
     await c.ledgerAccount.deleteMany({ where: { ownerType: 'USER' } });
     await c.user.deleteMany();
-    await c.$executeRaw`UPDATE stock_listings SET last_price = reference_price, previous_close = reference_price, volume = 0, turnover = 0`;
+    await c.$executeRaw`UPDATE stock_listings SET last_price = anchor_price, previous_close = anchor_price, reference_price = anchor_price, volume = 0, turnover = 0`;
+    await this.setSetting('sim.state', { ticks: 0, lastTickAt: null }, 'reset');
     return counts;
+  }
+
+  /** 계정은 남기고 돈·주식·주문·거래·원장을 지운다. 사용자 잔액은 0으로 돌리고(이후 가입 지급금을 다시 넣는다), 시장 참여자는 지운다. */
+  async resetKeepAccounts() {
+    const c = this.c;
+    const counts = {
+      users: await c.user.count({ where: { accountStatus: { not: 'SYSTEM' } } }),
+      transfers: await c.transfer.count(), orders: await c.stockOrder.count(), executions: await c.stockExecution.count(),
+    };
+    await c.priceCandle.deleteMany();
+    await c.stockExecution.deleteMany();
+    await c.stockOrder.deleteMany();
+    await c.stockPosition.deleteMany();
+    await c.transfer.deleteMany();
+    await c.ledgerEntry.deleteMany();
+    await c.ledgerTransaction.deleteMany();
+    const system = await c.user.findMany({ where: { accountStatus: 'SYSTEM' }, select: { id: true } });
+    const ids = system.map((u) => u.id);
+    if (ids.length) {
+      await c.userSession.deleteMany({ where: { userId: { in: ids } } });
+      await c.bankAccount.deleteMany({ where: { userId: { in: ids } } });
+      await c.ledgerAccount.deleteMany({ where: { ownerType: 'USER', ownerId: { in: ids } } });
+      await c.user.deleteMany({ where: { id: { in: ids } } });
+    }
+    await c.bankAccount.updateMany({ data: { availableBalance: '0.00', reservedBalance: '0.00' } });
+    await c.$executeRaw`UPDATE stock_listings SET last_price = anchor_price, previous_close = anchor_price, reference_price = anchor_price, volume = 0, turnover = 0`;
+    await this.setSetting('sim.state', { ticks: 0, lastTickAt: null }, 'reset');
+    return counts;
+  }
+
+  /** 시뮬레이션(가격 갱신) 상태: 진행된 틱 수와 마지막 틱 시각. 행을 잠가 서버가 둘이어도 한 번만 처리한다. */
+  async lockSimState() {
+    await this.c.systemSetting.upsert({ where: { key: 'sim.state' }, create: { key: 'sim.state', value: { ticks: 0, lastTickAt: null } }, update: {} });
+    await this.c.$queryRaw(Prisma.sql`SELECT id FROM system_settings WHERE setting_key = 'sim.state' FOR UPDATE`);
+    const r = await this.c.systemSetting.findUnique({ where: { key: 'sim.state' } });
+    const v = r.value || {};
+    return { ticks: Number(v.ticks || 0), lastTickAt: v.lastTickAt ? new Date(v.lastTickAt) : null };
+  }
+  async saveSimState({ ticks, lastTickAt }) {
+    await this.setSetting('sim.state', { ticks, lastTickAt: lastTickAt ? lastTickAt.toISOString() : null }, 'system');
+  }
+  async listUserBankAccounts() {
+    const rows = await this.c.bankAccount.findMany({ where: { user: { accountStatus: { not: 'SYSTEM' } } }, include: { user: true }, orderBy: { createdAt: 'asc' } });
+    return rows.map(toAccount);
   }
 
   async setSetting(key, value, updatedBy) {

@@ -40,7 +40,7 @@ async function invariants(s, { mmCapital = 200000000000n } = {}) {
   for (const p of st.positions) byListing.set(p.listingId, (byListing.get(p.listingId) || 0n) + p.quantity);
   for (const [lid, total] of byListing) {
     const l = st.listings.find((x) => x.id === lid);
-    const mmInit = 200000000n * 100n / l.referencePriceCents; // 기본 보유 가치 2억 VL
+    const mmInit = 200000000n * 100n / l.anchorPriceCents; // 기본 보유 가치 2억 VL
     if (!s._customInventory) assert.equal(total, mmInit, `${l.ticker} 주식 총량 변동`);
   }
   // 4) 원장 검증

@@ -15,6 +15,7 @@ function createAdminRouter({ adminRoute, services }) {
   r.post('/world/pause', adminRoute(c.pause));
   r.post('/world/resume', adminRoute(c.resume));
   r.post('/reset', adminRoute(c.reset));
+  r.post('/reset-keep-accounts', adminRoute(c.resetKeepAccounts));
   r.get('/users', adminRoute(c.users));
   r.patch('/users/:id/status', adminRoute(c.userStatus));
   r.get('/market', adminRoute(c.market));

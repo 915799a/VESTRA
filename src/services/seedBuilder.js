@@ -91,7 +91,7 @@ function buildInitialMarket({ now = new Date() } = {}) {
     }
     listings.push({
       id: id(), companyId: company.id, exchangeId: exchange.id, status: 'LISTED', listedAt: now,
-      lastPriceCents: BigInt(price) * 100n, previousCloseCents: BigInt(price) * 100n, referencePriceCents: BigInt(price) * 100n,
+      lastPriceCents: BigInt(price) * 100n, previousCloseCents: BigInt(price) * 100n, referencePriceCents: BigInt(price) * 100n, anchorPriceCents: BigInt(price) * 100n,
     });
   });
   return { countries, industries, exchange, persons, companies, executives, financials, listings };

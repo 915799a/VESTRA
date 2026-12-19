@@ -176,3 +176,81 @@ test('관리자 컨트롤러: 별도 쿠키(vestra_admin, SameSite=Strict)로 �
   assert.equal((await call(route(c.dashboard), fakeReq({ cookie: `vestra_sid=${userLogin.session.token}` }))).err.statusCode, 401);
   assert.equal((await call(route(c.dashboard), fakeReq({ cookie: `${ADMIN_COOKIE_NAME}=${userLogin.session.token}` }))).err.statusCode, 401);
 });
+
+test('계정은 두고 돈·주식만 초기화: 닉네임·비밀번호·로그인 상태는 유지, 잔액은 가입 지급금으로, 거래 기록과 가격은 처음으로', async () => {
+  const s = await withAdmin();
+  const { admin } = await loggedIn(s);
+  const alice = await s.auth.login({ identifier: 'alice', password: 'password123' }, { ip: 'a' });
+  const { createTickerService } = require('../../src/services/tickerService');
+  const ticker = createTickerService({ store: s.store, now: () => new Date(s.clock.t) });
+  await ticker.tick();
+  await buy(s, s.Alice, 'LMNT', 10);
+  await s.bank.transfer(s.Alice, { toUsername: 'bob', amount: '5000' });
+  const accBefore = (await s.bank.getAccounts(s.Alice))[0].accountNumber;
+
+  await assert.rejects(() => s.admin.resetKeepAccounts(admin, { confirm: '초기화' }, 'x'), { code: 'PAUSE_REQUIRED' });
+  await assert.rejects(() => s.admin.resetKeepAccounts(admin, {}, 'x'), { code: 'VALIDATION_ERROR' });
+  await s.admin.setPaused(admin, true, 'x');
+  const r = await s.admin.resetKeepAccounts(admin, { confirm: '초기화' }, 'x');
+  assert.equal(r.reset, true);
+  assert.equal(r.kept, 2);
+  assert.equal(r.removed.regranted, 2);
+
+  const st = s.store._state();
+  assert.equal(st.users.filter((u) => u.accountStatus !== 'SYSTEM').length, 2); // 계정 유지
+  assert.equal((await s.bank.getAccounts(s.Alice))[0].accountNumber, accBefore); // 계좌번호도 그대로
+  assert.ok(await s.auth.authenticate(alice.session.token)); // 로그인 상태 유지
+  assert.ok((await s.auth.login({ identifier: 'bob', password: 'password123' }, { ip: 'b' })).session.token);
+  for (const u of [s.Alice, s.Bob]) {
+    const a = (await s.bank.getAccounts(u))[0];
+    assert.deepEqual([a.availableBalance, a.reservedBalance], ['1000000.00', '0.00']);
+    const h = await s.bank.transactions(u, {});
+    assert.equal(h.total, 1); // 이전 기록은 없고 새 가입 지급금 한 건만
+    assert.equal(h.items[0].type, 'GRANT');
+    assert.equal((await s.trading.portfolio(u)).holdings.length, 0);
+  }
+  assert.equal(st.executions.length, 0);
+  assert.equal(st.transfers.length, 0);
+  assert.equal(st.users.filter((u) => u.accountStatus === 'SYSTEM').length, 1); // 시장 참여자는 새로 만들어짐
+  assert.equal(st.orders.length, 550);
+  const lm = st.listings.find((l) => l.ticker === 'LMNT');
+  assert.deepEqual([lm.lastPriceCents, lm.referencePriceCents, lm.previousCloseCents, lm.volume], [2500000n, 2500000n, 2500000n, 0n]);
+  assert.deepEqual(st.settings['sim.state'], { ticks: 0, lastTickAt: null });
+  assert.equal((await s.store.verifyLedgerIntegrity()).ok, true);
+  assert.equal(await s.world.isPaused(), true); // 일시정지 유지
+  assert.ok((await s.admin.auditLogs(admin, {})).items.some((x) => x.action === 'WORLD_RESET_KEEP_ACCOUNTS'));
+  // 다시 시작하면 바로 거래 가능
+  await s.admin.setPaused(admin, false, 'x');
+  assert.equal((await buy(s, s.Alice, 'LMNT', 1)).order.status, 'FILLED');
+  const held = st.bankAccounts.reduce((x, a) => x + a.availableCents + a.reservedCents, 0n);
+  const feeAcc = st.ledgerAccounts.find((a) => a.accountType === 'FEE_REVENUE').id;
+  const fees = st.entries.filter((e) => e.ledgerAccountId === feeAcc).reduce((x, e) => x + e.creditCents, 0n);
+  assert.equal(held + fees, 200000000n + 200000000000n);
+});
+
+test('전체 초기화 때도 가격과 가격 시간(틱)이 처음으로 돌아간다', async () => {
+  const s = await withAdmin();
+  const { admin } = await loggedIn(s);
+  const { createTickerService } = require('../../src/services/tickerService');
+  const ticker = createTickerService({ store: s.store, now: () => new Date(s.clock.t) });
+  for (let i = 0; i < 3; i += 1) { await ticker.tick(); s.clock.t += 10000; }
+  assert.equal(s.store._state().settings['sim.state'].ticks, 3);
+  await s.admin.setPaused(admin, true, 'x');
+  await s.admin.resetAll(admin, { confirm: '초기화' }, 'x');
+  const st = s.store._state();
+  assert.deepEqual(st.settings['sim.state'], { ticks: 0, lastTickAt: null });
+  assert.ok(st.listings.every((l) => l.lastPriceCents === l.anchorPriceCents && l.referencePriceCents === l.anchorPriceCents));
+});
+
+test('관리자 설정: 가격 갱신 간격·출렁임 배율을 바꿀 수 있고 범위를 벗어나면 거절', async () => {
+  const s = await withAdmin();
+  const { admin } = await loggedIn(s);
+  await s.admin.updateSettings(admin, { 'sim.tickSeconds': '5', 'sim.volatility': '2.5', 'sim.dayTicks': '60' }, 'x');
+  const raw = s.store._state().settings;
+  assert.deepEqual([raw['sim.tickSeconds'], raw['sim.volatility'], raw['sim.dayTicks']], ['5', '2.5', '60']);
+  for (const bad of [{ 'sim.tickSeconds': '0' }, { 'sim.tickSeconds': '9999' }, { 'sim.volatility': '9' }, { 'sim.volatility': 'abc' }, { 'sim.dayTicks': '-1' }]) {
+    await assert.rejects(() => s.admin.updateSettings(admin, bad, 'x'), { code: 'VALIDATION_ERROR' }, JSON.stringify(bad));
+  }
+  const dash = await s.admin.dashboard(admin);
+  assert.deepEqual(dash.sim, { ticks: 0, lastTickAt: null });
+});

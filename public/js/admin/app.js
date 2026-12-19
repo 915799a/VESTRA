@@ -8,7 +8,7 @@ let tab = 'dash';
 
 const ACTION = {
   ADMIN_LOGIN: '로그인', ADMIN_LOGIN_FAILED: '로그인 실패', ADMIN_LOGOUT: '로그아웃', ADMIN_PASSWORD_CHANGED: '비밀번호 변경',
-  WORLD_PAUSED: '서버 일시정지', WORLD_RESUMED: '서버 다시 시작', WORLD_RESET: '전체 초기화', USER_STATUS_CHANGED: '사용자 상태 변경',
+  WORLD_PAUSED: '서버 일시정지', WORLD_RESUMED: '서버 다시 시작', WORLD_RESET: '전체 초기화', WORLD_RESET_KEEP_ACCOUNTS: '돈·주식만 초기화 (계정 유지)', USER_STATUS_CHANGED: '사용자 상태 변경',
   SETTING_CHANGED: '설정 변경', LISTING_STATUS_CHANGED: '종목 거래 상태 변경', LIQUIDITY_REFRESHED: '호가 다시 채움', LEDGER_VERIFIED: '원장 검사',
 };
 
@@ -97,7 +97,12 @@ async function dashView() {
     title: '전체 초기화', word: '초기화', confirmText: '모두 지우기',
     text: '모든 사용자 계정·돈·주식·주문·거래 기록이 지워지고, 주가는 처음 값으로 돌아가요. 되돌릴 수 없어요. (기업 정보와 관리자 계정은 남아요)',
     onConfirm: async () => { const r = await post('/admin/reset', { confirm: '초기화' }); toast(`초기화 완료 (사용자 ${r.removed.users}명 삭제)`, 'ok'); render(); },
-  }) }, '전체 초기화');
+  }) }, '전체 초기화 (계정까지 삭제)');
+  const keep = el('button', { class: 'btn warn', type: 'button', disabled: !d.paused, onclick: () => typedConfirm({
+    title: '돈·주식만 초기화', word: '초기화', confirmText: '돈·주식 되돌리기',
+    text: '닉네임·비밀번호·계좌번호와 로그인 상태는 그대로 두고, 모든 사용자의 돈은 가입 지급금으로, 주식·주문·거래 기록은 모두 지워요. 주가도 처음 값으로 돌아가요. 되돌릴 수 없어요.',
+    onConfirm: async () => { const r = await post('/admin/reset-keep-accounts', { confirm: '초기화' }); toast(`완료: 사용자 ${r.kept}명의 돈과 주식을 처음으로 되돌렸어요`, 'ok'); render(); },
+  }) }, '돈·주식만 초기화 (계정 유지)');
   return el('div', {},
     el('div', { class: `statusbox ${d.paused ? 'stop' : 'run'}` }, el('div', { class: 'big' }, d.paused ? '⏸ 일시정지 중' : '🟢 정상 운영 중'),
       el('div', { class: 'small', style: 'margin-top:4px' }, d.paused ? '모든 쓰기(가입·송금·주문)가 막혀 있고, 시간도 흐르지 않아요.' : '사용자가 사고팔고 송금할 수 있어요.')),
@@ -106,9 +111,10 @@ async function dashView() {
       stat('사용자', `${d.users.active}명${d.users.suspended ? ` (정지 ${d.users.suspended})` : ''}`), stat('로그인 중', `${d.activeSessions}명`),
       stat('사용자 돈 합계', `${vl(d.userCash)} VL`), stat('시장 참여자 돈', `${vl(d.marketMakerCash)} VL`),
       stat('체결 횟수', `${vl(String(d.executions.count))}회`), stat('거래대금', `${vl(d.executions.turnover)} VL`),
-      stat('상장 종목', `${d.listedCount}개${d.haltedCount ? ` (정지 ${d.haltedCount})` : ''}`), stat('시장 상태', d.marketStatus)),
+      stat('상장 종목', `${d.listedCount}개${d.haltedCount ? ` (정지 ${d.haltedCount})` : ''}`), stat('시장 상태', d.marketStatus),
+      stat('가격이 바뀐 횟수', `${vl(String(d.sim.ticks))}번`), stat('마지막 변동', d.sim.lastTickAt ? fmtDate(d.sim.lastTickAt) : '-')),
     el('div', { class: 'danger-zone' }, el('h2', {}, '위험 구역'),
-      el('p', { class: 'small muted', style: 'margin-bottom:10px' }, d.paused ? '초기화하면 모든 사용자 기록이 지워져요.' : '초기화하려면 먼저 위에서 서버를 일시정지해 주세요.'), reset));
+      el('p', { class: 'small muted', style: 'margin-bottom:10px' }, d.paused ? '초기화하면 되돌릴 수 없어요. 계정을 남기고 싶으면 위의 노란 버튼을 쓰세요.' : '초기화하려면 먼저 위에서 서버를 일시정지해 주세요.'), keep, el('div', { style: 'height:10px' }), reset));
 }
 
 async function usersView() {

@@ -43,7 +43,7 @@ test('시장가 매수: 최우선 매도 호가에 체결, 현금/보유/현재�
   const pf = await s.trading.portfolio(s.Alice);
   assert.equal(pf.holdings[0].quantity, '10');
   assert.equal(pf.holdings[0].averageCost, '25050.00');
-  assert.equal((await s.trading.orderbook('LMNT')).lastPrice, '25050.00');
+  assert.equal((await s.trading.orderbook('LMNT')).lastPrice, '25000.00'); // 현재가는 가격 갱신(틱)이 정한다. 체결가(25,050)가 아니다
   assert.equal((await s.trading.orderbook('LMNT')).asks[0].quantity, '199'); // 소진된 호가를 다시 채움
   const l = s.store._state().listings.find((x) => x.ticker === 'LMNT');
   assert.equal(l.volume, 10n);
@@ -103,7 +103,7 @@ test('사용자끼리 체결: 먼저 낸 호가의 가격으로 체결(시장 �
   assert.equal(await cash(s, s.Bob), '874800.00');
   assert.equal(await cash(s, s.Alice), '874700.00'); // 749,500 + 5 × 25,040
   assert.equal((await s.trading.getOrder(s.Alice, ask.order.id)).order.status, 'FILLED');
-  assert.equal((await price(s, 'LMNT')).lastPrice, '25040.00');
+  assert.equal((await price(s, 'LMNT')).lastPrice, '25000.00'); // 체결해도 현재가는 그대로
   await invariants(s);
 });
 
@@ -252,13 +252,13 @@ test('포트폴리오: 평균 단가, 평가금액, 손익, 총자산', async ()
   const pf = await s.trading.portfolio(s.Alice);
   assert.equal(pf.holdings.length, 2);
   const lm = pf.holdings.find((h) => h.ticker === 'LMNT');
-  assert.deepEqual([lm.quantity, lm.averageCost, lm.currentPrice, lm.value, lm.unrealizedPnl], ['10', '25050.00', '25050.00', '250500.00', '0.00']);
-  // 시장 참여자 기준가가 아닌 마지막 체결가가 현재가: 사용자 간 체결로 현재가가 움직이면 평가손익이 변한다
+  assert.deepEqual([lm.quantity, lm.averageCost, lm.currentPrice, lm.value, lm.unrealizedPnl], ['10', '25050.00', '25000.00', '250000.00', '-500.00']); // 25,050에 샀고 현재가는 25,000 → 스프레드만큼 평가손
+  // 현재가가 움직이면(가격 갱신) 평가손익이 변한다
   await limit(s, s.Alice, 'SELL', 'LMNT', 2, 25040);
   await buy(s, s.Bob, 'LMNT', 2);
   const pf2 = await s.trading.portfolio(s.Alice);
   const lm2 = pf2.holdings.find((h) => h.ticker === 'LMNT');
-  assert.equal(lm2.currentPrice, '25040.00');
+  assert.equal(lm2.currentPrice, '25000.00');
   assert.equal(lm2.quantity, '8');
   assert.equal(pf2.summary.realizedPnl, '-20.00');
   const total = BigInt(pf2.summary.totalAssets.replace('.', ''));

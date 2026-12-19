@@ -14,8 +14,8 @@ function createMemoryStore({ now = () => new Date(), settings = {}, market = nul
     state.listings = market.listings.map((l) => {
       const c = market.companies.find((x) => x.id === l.companyId);
       return {
-        id: l.id, companyId: l.companyId, ticker: c.ticker, companyName: c.companyName, status: l.status,
-        lastPriceCents: l.lastPriceCents, previousCloseCents: l.previousCloseCents, referencePriceCents: l.referencePriceCents,
+        id: l.id, companyId: l.companyId, ticker: c.ticker, companyName: c.companyName, status: l.status, financialStatus: c.financialStatus,
+        lastPriceCents: l.lastPriceCents, previousCloseCents: l.previousCloseCents, referencePriceCents: l.referencePriceCents, anchorPriceCents: l.anchorPriceCents,
         volume: 0n, turnoverCents: 0n,
       };
     });
@@ -163,6 +163,7 @@ function createMemoryStore({ now = () => new Date(), settings = {}, market = nul
       const l = state.listings.find((x) => x.id === id);
       if (p.lastPriceCents !== undefined) l.lastPriceCents = p.lastPriceCents;
       if (p.referencePriceCents !== undefined) l.referencePriceCents = p.referencePriceCents;
+      if (p.previousCloseCents !== undefined) l.previousCloseCents = p.previousCloseCents;
       if (p.status !== undefined) l.status = p.status;
       if (p.volumeDelta) l.volume += p.volumeDelta;
       if (p.turnoverDeltaCents) l.turnoverCents += p.turnoverDeltaCents;
@@ -281,12 +282,29 @@ function createMemoryStore({ now = () => new Date(), settings = {}, market = nul
       };
     },
     setSetting: async (key, value) => { state.settings[key] = value; },
+    lockSimState: async () => { const v = state.settings['sim.state'] || { ticks: 0, lastTickAt: null }; return { ticks: v.ticks, lastTickAt: v.lastTickAt ? new Date(v.lastTickAt) : null }; },
+    saveSimState: async ({ ticks, lastTickAt }) => { state.settings['sim.state'] = { ticks, lastTickAt: lastTickAt ? lastTickAt.toISOString() : null }; },
+    listUserBankAccounts: async () => state.bankAccounts.filter((a) => state.users.find((u) => u.id === a.userId).accountStatus !== 'SYSTEM').map(withOwner),
+    resetKeepAccounts: async () => {
+      const counts = { users: state.users.filter((u) => u.accountStatus !== 'SYSTEM').length, transfers: state.transfers.length, orders: state.orders.length, executions: state.executions.length };
+      const sys = new Set(state.users.filter((u) => u.accountStatus === 'SYSTEM').map((u) => u.id));
+      state.orders = []; state.positions = []; state.executions = []; state.candles = []; state.transfers = []; state.ledgerTx = []; state.entries = [];
+      state.sessions = state.sessions.filter((s) => !sys.has(s.userId));
+      state.bankAccounts = state.bankAccounts.filter((a) => !sys.has(a.userId));
+      state.ledgerAccounts = state.ledgerAccounts.filter((a) => a.ownerType === 'SYSTEM' || !sys.has(a.ownerId));
+      state.users = state.users.filter((u) => !sys.has(u.id));
+      for (const a of state.bankAccounts) { a.availableCents = 0n; a.reservedCents = 0n; }
+      for (const l of state.listings) { l.lastPriceCents = l.anchorPriceCents; l.previousCloseCents = l.anchorPriceCents; l.referencePriceCents = l.anchorPriceCents; l.volume = 0n; l.turnoverCents = 0n; }
+      state.settings['sim.state'] = { ticks: 0, lastTickAt: null };
+      return counts;
+    },
     resetAllData: async () => {
       const counts = { users: state.users.filter((u) => u.accountStatus !== 'SYSTEM').length, transfers: state.transfers.length, orders: state.orders.length, executions: state.executions.length };
       state.users = []; state.sessions = []; state.bankAccounts = []; state.ledgerTx = []; state.entries = []; state.transfers = [];
       state.orders = []; state.positions = []; state.executions = []; state.candles = [];
       state.ledgerAccounts = state.ledgerAccounts.filter((a) => a.ownerType === 'SYSTEM');
-      for (const l of state.listings) { l.lastPriceCents = l.referencePriceCents; l.previousCloseCents = l.referencePriceCents; l.volume = 0n; l.turnoverCents = 0n; }
+      for (const l of state.listings) { l.lastPriceCents = l.anchorPriceCents; l.previousCloseCents = l.anchorPriceCents; l.referencePriceCents = l.anchorPriceCents; l.volume = 0n; l.turnoverCents = 0n; }
+      state.settings['sim.state'] = { ticks: 0, lastTickAt: null };
       return counts;
     },
     adminStats: async () => {

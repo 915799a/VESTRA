@@ -63,4 +63,16 @@ export function marketPage(root, ctx) {
   get('/market/industries').then((d) => { industries = d.industries; if (ctx.isCurrent()) drawChips(); }).catch(() => {});
   drawChips();
   load(true);
+
+  // 가격이 스스로 움직이므로 목록도 몇 초마다 조용히 새로 고친다 (검색창을 누르고 있을 땐 쉬고, 화면을 벗어나면 멈춘다)
+  const refreshTimer = setInterval(async () => {
+    if (!ctx.isCurrent()) { clearInterval(refreshTimer); return; }
+    if (document.hidden || document.activeElement === search) return;
+    const [sort, order] = f.sort.split('|');
+    try {
+      const d = await get('/market/stocks', { q: f.q, industry: f.industry, sort, order, page: 1, pageSize: Math.min(60, page * 20) });
+      if (!ctx.isCurrent()) return;
+      list.replaceChildren(...d.items.map((x) => stockRow(x)));
+    } catch { /* 다음 번에 다시 */ }
+  }, 6000);
 }

@@ -11,6 +11,9 @@ const MARKET_DEFAULTS = {
   'market.priceBand': '0.3', // 전일 종가 대비 지정가 허용 범위 ±30% (임시값)
   'market.maxOrderQuantity': '1000000', // 1회 주문 최대 수량 (임시값)
   'market.maxOpenOrders': '50', // 사용자당 미체결 주문 최대 개수 (임시값)
+  'sim.tickSeconds': '10', // 가격이 갱신되는 간격(초)
+  'sim.dayTicks': '144', // 하루로 치는 갱신 횟수 (전일 종가가 바뀌는 주기, 144회×10초 = 24분)
+  'sim.volatility': '1', // 가격 출렁임 배율 (0 = 안 움직임, 1 = 기본, 최대 5)
   'market.mm.enabled': 'true', // 가상 시장 참여자(유동성 공급자) 사용
   'market.mm.capital': '2000000000.00', // 가상 시장 참여자 운영 자금 (임시값)
   'market.mm.levels': '5', // 호가 단계 수
@@ -40,6 +43,11 @@ function resolveMarketSettings(raw = {}) {
     priceBand: rate('market.priceBand'),
     maxOrderQuantity: BigInt(int(get('market.maxOrderQuantity'), 1000000, 1, 1000000000)),
     maxOpenOrders: int(get('market.maxOpenOrders'), 50, 1, 1000),
+    sim: {
+      tickSeconds: int(get('sim.tickSeconds'), 10, 1, 3600),
+      dayTicks: int(get('sim.dayTicks'), 144, 1, 100000),
+      volatility: (() => { const n = Number(get('sim.volatility')); return Number.isFinite(n) && n >= 0 && n <= 5 ? n : 1; })(),
+    },
     mm: {
       enabled: String(get('market.mm.enabled')).toLowerCase() !== 'false',
       capitalCents: amount('market.mm.capital'),

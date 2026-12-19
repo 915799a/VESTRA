@@ -139,7 +139,8 @@ function createTradingService({ store, now = () => new Date() }) {
       listingId: listing.id, buyOrderId: buy.id, sellOrderId: sell.id, buyerUserId: buy.userId, sellerUserId: sell.userId,
       priceCents, quantity: qty, buyFeeCents: buyFee, sellFeeCents: sellFee, ledgerTransactionId: ltx.id, executedAt: ltx.createdAt,
     });
-    await tx.updateListing(listing.id, { lastPriceCents: priceCents, volumeDelta: qty, turnoverDeltaCents: notional });
+    // 현재가(lastPrice)는 가격 갱신(틱)이 정한다. 체결은 거래량·거래대금만 늘린다.
+    await tx.updateListing(listing.id, { volumeDelta: qty, turnoverDeltaCents: notional });
     await tx.recordCandle(listing.id, ltx.createdAt, priceCents, qty, notional);
     ctx.lastPriceCents = priceCents;
     const incomingIsBuy = ctx.incoming === buy;
@@ -188,6 +189,23 @@ function createTradingService({ store, now = () => new Date() }) {
         });
       }
     }
+  }
+
+  /**
+   * 가격이 움직였으면 가상 시장 참여자의 호가를 지금 기준가에 맞춰 새로 올린다.
+   * 주문 직전에 실행해서, 오래된(싼) 호가로 사고 파는 일이 없게 한다.
+   */
+  async function freshenLiquidity(listingId) {
+    const st = resolveMarketSettings(await store.getSettings(MARKET_KEYS));
+    if (!st.mm.enabled) return;
+    const mm = await store.getMarketMaker();
+    if (!mm) return;
+    await store.transaction(async (tx) => {
+      const listing = await tx.lockListing(listingId);
+      if (listing.status === 'DELISTED') return;
+      await tx.lockBankAccounts([mm.account.id]);
+      await refreshLiquidity(tx, { listing, mm, st });
+    });
   }
 
   // ------------------------------------------------------------------ 주문 접수
@@ -333,6 +351,7 @@ function createTradingService({ store, now = () => new Date() }) {
       const ex = await store.findOrderByIdempotencyKey(dbKey);
       if (ex) return { ...replayOrder(ex, input), order: orderView(ex, listing0) };
     }
+    await freshenLiquidity(listing0.id);
     try {
       return await store.transaction((tx) => executePlace(tx, { user, account, listing0, input, dbKey }));
     } catch (e) {
@@ -396,6 +415,8 @@ function createTradingService({ store, now = () => new Date() }) {
 
   async function orderbook(tickerRaw) {
     const l = await listingOrThrow(tickerRaw);
+    await freshenLiquidity(l.id);
+    const l2 = (await store.getListingById(l.id)) || l;
     const levels = (rows, desc) => {
       const m = new Map();
       for (const o of rows) {
@@ -413,7 +434,7 @@ function createTradingService({ store, now = () => new Date() }) {
     const rate = st.feeRate;
     const feeRate = rate === 0n ? '0' : (Number(rate) / 1e6).toString();
     return {
-      ticker: l.ticker, lastPrice: formatCents(l.lastPriceCents), previousClose: formatCents(l.previousCloseCents),
+      ticker: l2.ticker, lastPrice: formatCents(l2.lastPriceCents), previousClose: formatCents(l2.previousCloseCents),
       asks: levels(asks, false), bids: levels(bids, true),
       rules: {
         marketStatus: st.status, listingStatus: l.status, feeRate, tick: formatCents(tickCents(l.lastPriceCents)),
